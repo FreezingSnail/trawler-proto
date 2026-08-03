@@ -266,7 +266,7 @@
 // ============================================================
 const CONST = {
   player: { speed: 110, radius: 22, turnRate: 1.4, rudderRate: 3.5 },
-  net:   { baseCost: 400, costMult: 2.0, reachPerLevel: 10, max: 10,
+  net:   { baseCost: 50, costMult: 1.3, reachPerLevel: 10, max: 10,
            baseNear: 30, baseFar: 104, baseHalfWid: 16,
            lenPerLevel: 0.15, widPerLevel: 0.22,
            catchRate: 2.0,
@@ -274,12 +274,12 @@ const CONST = {
   speed: { baseCost: 300, costMult: 2.2, perLevel: 30, max: 10 },
   camera: { viewW: 600, viewH: 400, lerp: 4 },
   dock:   { x: 120, y: 680, radius: 70 },
-  hull:   { baseCap: 200, tripS: 4 },
-  hullSize: { baseCost: 350, costMult: 2.2, capPerLevel: 200, max: 10 },
+  hull:   { baseCap: 100, tripS: 4 },
+  hullSize: { baseCost: 250, costMult: 2.2, capPerLevel: 200, max: 10 },
   radar:  { baseCost: 500, costMult: 2.6, max: 3 },
-  fleet: { baseCost: 800, costMult: 3.0, maxShips: 6, spread: 26,
+  fleet: { baseCost: 400, costMult: 3.0, maxShips: 6, spread: 26,
            spreadPerLevel: 0.05, effFactor: 0.85, capPerShip: 80 },
-  bait:  { baseCost: 600, costMult: 2.5, fishPerLevel: 0.40, radiusPerLevel: 6, max: 10 },
+  bait:  { baseCost: 100, costMult: 2.5, fishPerLevel: 0.40, radiusPerLevel: 6, max: 10 },
   mood: [ // ascending effA thresholds
     { at: 0.0, label: 'Calm',    color: '#3ec6ff', fishState: 'calm' },
     { at: 0.5, label: 'Wary',    color: '#e6b93e', fishState: 'wary' },
@@ -287,20 +287,20 @@ const CONST = {
     { at: 3.0, label: 'Enraged', color: '#ff2b2b', fishState: 'red' },
   ],
   world:  { w: 6400, h: 4240 },
-  school: { countMin: 8, countMax: 12, radius: 46,
+  school: { countMin: 8, countMax: 100, radius: 20,
             fishMin: 20, fishMax: 30, respawnS: 3,
             speedMin: 18, speedMax: 42, turnMin: 1.5, turnMax: 4,
             fleeRadius: 260, fleeForce: 90,
-            dockSizeBonus: 0.8, dockSpeedMin: 0.07, dockSpeedMax: 1.9,
-            dockMaxDist: 6000, spawnRadius: 1000, despawnDist: 1800,
+            dockSizeBonus: 1.2, dockSpeedMin: 0.07, dockSpeedMax: 1.9,
+            dockMaxDist: 6000, spawnRadius: 3000, despawnDist: 4000,
             dockExclude: 300 },
   // Calibrated (TRAWL-02/007): buy-whenever-affordable wins ~11min
-  trawler:{ baseCost: 250, costMult: 1.6, baseProd: 2.0, prodMult: 1.25 },
+  trawler:{ baseCost: 50, costMult: 2.6, baseProd: 1.0, prodMult: 2.35 },
   animosity: { divisor: 25000 },
-  clubber:{ baseCost: 500, costMult: 2.6, reduction: 0.78 },
-  pacifier: { baseCost: 2000, costMult: 3.0, reduction: 0.88 },
+  clubber:{ baseCost: 100, costMult: 1.5, reduction: 1.18 },
+  pacifier: { baseCost: 800, costMult: 2.0, reduction: 1.88 },
   boss: { unlockTotal: 50000, unlockA: 1.0, hp: 20000, radius: 120,
-          dmgBase: 10, dmgPerFps: 0.08, passCooldown: 1.2,
+          dmgBase: 40, dmgPerFps: 1.00, passCooldown: 0.3,
           speed: 60, turnMin: 0.8, turnMax: 2.5 },
   // Headless sim tuning (§7 + task 008): manual catch approximation + step/cap
   // peak shape: flat lo until manualStart, rise to manualHi over
@@ -334,8 +334,8 @@ const state = {
   },
   effA: function () {
     return this.animosity()
-      * Math.pow(CONST.clubber.reduction, this.clubberLevel)
-      * Math.pow(CONST.pacifier.reduction, this.pacifierLevel);
+      / Math.pow(CONST.clubber.reduction, this.clubberLevel)
+      / Math.pow(CONST.pacifier.reduction, this.pacifierLevel);
   },
   catchMult: function () {
     return 1 / (1 + this.effA());
