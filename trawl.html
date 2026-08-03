@@ -1,0 +1,2116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fish Trawler</title>
+<style>
+  :root {
+    --ocean-deep: #0a1a2f;
+    --ocean-mid: #0e2a47;
+    --ocean-light: #14406b;
+    --hud-bg: rgba(10, 26, 47, 0.92);
+    --panel-bg: rgba(14, 42, 71, 0.92);
+    --text: #cfe6ff;
+    --text-dim: #7fa6cc;
+    --accent: #3ec6ff;
+    --border: #1d4a7a;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    background: var(--ocean-deep);
+    color: var(--text);
+    font-family: system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    grid-template-columns: 1fr 320px;
+    grid-template-areas:
+      "hud    hud"
+      "world  panel";
+  }
+  #hud {
+    grid-area: hud;
+    background: var(--hud-bg);
+    border-bottom: 1px solid var(--border);
+    padding: 8px 16px;
+    display: flex;
+    gap: 24px;
+    align-items: center;
+    font-size: 15px;
+  }
+  #hud .stat { display: flex; flex-direction: column; }
+  #hud .stat .label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.08em; }
+  #hud .stat .value { font-size: 18px; font-weight: 600; color: var(--accent); }
+  #hud .stat .value { display: inline-block; font-variant-numeric: tabular-nums; }
+  #hud-fish   { min-width: 7ch; text-align: right; }
+  #hud-fps    { min-width: 5ch; text-align: right; }
+  #hud-mult   { min-width: 8ch; text-align: right; }
+  #hud-total  { min-width: 7ch; text-align: right; }
+  #hud-heading{ min-width: 7ch; text-align: right; }
+  #hud-speed  { min-width: 9ch; text-align: right; }
+  #hud-hull   { min-width: 12ch; text-align: right; }
+  #hud-boss   { min-width: 6ch; text-align: right; }
+  #hud .sub-label { font-size: 10px; line-height: 1.3; white-space: nowrap; }
+  .animosity-stat { flex: 1; min-width: 260px; }
+  #minimap {
+    flex-shrink: 0;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: rgba(10, 26, 47, 0.55);
+  }
+  .animosity-row { display: flex; align-items: center; gap: 8px; }
+  .animosity-row .value { font-size: 14px; white-space: nowrap; }
+  #animosity-bar {
+    flex: 1;
+    height: 10px;
+    background: rgba(0,0,0,0.35);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    overflow: hidden;
+    position: relative;
+  }
+  #animosity-fill {
+    height: 100%;
+    width: 0%;
+    background: #3ec6ff;
+    transition: width 0.2s ease, background 0.3s ease;
+  }
+  #mood-fish { position: absolute; inset: 0; pointer-events: none; }
+  #mood-fish .f-icon {
+    position: absolute;
+    top: 50%;
+    width: 12px;
+    height: 10px;
+    margin: -5px 0 0 -6px;
+    left: var(--x, 8%);
+    transition: left 0.8s ease;
+  }
+  #mood-fish .f-icon ellipse,
+  #mood-fish .f-icon path { fill: #6fd3ff; transition: fill 0.3s ease; }
+  #mood-fish.flee .f-icon,
+  #mood-fish.red .f-icon { left: calc(100% - var(--edge, 60px)); }
+  #mood-fish.red .f-icon ellipse,
+  #mood-fish.red .f-icon path { fill: #ff3b3b; }
+  @keyframes mood-drift { 0%,100% { transform: translate(0,0); } 50% { transform: translate(3px,-2px); } }
+  @keyframes mood-tremble { 0%,100% { transform: translate(0,0); } 25% { transform: translate(2px,-1.5px); } 50% { transform: translate(-1.5px,1px); } 75% { transform: translate(1px,2px); } }
+  @keyframes mood-shake { 0%,100% { transform: translate(0,0); } 20% { transform: translate(-3px,1px); } 40% { transform: translate(3px,-2px); } 60% { transform: translate(-2px,-2px); } 80% { transform: translate(2px,2px); } }
+  #mood-fish.calm .f-icon { animation: mood-drift 3.5s ease-in-out infinite; }
+  #mood-fish.calm .f-icon:nth-child(2) { animation-delay: 0.7s; }
+  #mood-fish.calm .f-icon:nth-child(3) { animation-delay: 1.4s; }
+  #mood-fish.calm .f-icon:nth-child(4) { animation-delay: 0.35s; }
+  #mood-fish.calm .f-icon:nth-child(5) { animation-delay: 1.05s; }
+  #mood-fish.wary .f-icon { animation: mood-tremble 0.4s linear infinite; }
+  #mood-fish.flee .f-icon { animation: mood-tremble 0.28s linear infinite; }
+  #mood-fish.red .f-icon { animation: mood-shake 0.22s linear infinite; }
+  #world {
+    grid-area: world;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: block;
+    background: linear-gradient(180deg, var(--ocean-deep), var(--ocean-mid) 60%, var(--ocean-light));
+  }
+  #water-overlay { pointer-events: none; opacity: 0.7; }
+  #buy-panel {
+    grid-area: panel;
+    background: var(--panel-bg);
+    border-left: 1px solid var(--border);
+    padding: 12px;
+    min-height: 0;          /* grid item may shrink → overflow-y scrolls */
+    overflow-y: auto;
+    display: block;         /* block: natural stacking, always scrolls */
+  }
+  #buy-panel h2 {
+    font-size: 14px; color: var(--text-dim); text-transform: uppercase;
+    letter-spacing: 0.1em; margin: 0 0 12px;
+  }
+  #buy-panel .upgrade { margin-bottom: 10px; }
+  .upgrade {
+    background: rgba(0,0,0,0.25);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    text-align: left;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .upgrade:hover:not(:disabled) { border-color: var(--accent); }
+  .upgrade:disabled { opacity: 0.5; cursor: not-allowed; filter: grayscale(0.8); }
+  .upgrade .head { display: flex; justify-content: space-between; align-items: center; }
+  .upgrade .name { font-weight: 600; }
+  .upgrade .badge {
+    font-size: 11px;
+    background: var(--accent);
+    color: var(--ocean-deep);
+    border-radius: 10px;
+    padding: 1px 8px;
+    font-weight: 700;
+  }
+  .upgrade .desc { font-size: 12px; color: var(--text-dim); margin: 4px 0; }
+  .upgrade .effect { font-size: 12px; color: var(--text-dim); }
+  .upgrade .cost { font-size: 12px; color: var(--accent); }
+  #toast {
+    position: fixed;
+    top: 72px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(90, 0, 0, 0.88);
+    border: 2px solid #d64545;
+    color: #ffd9d9;
+    padding: 12px 28px;
+    border-radius: 8px;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.4s ease;
+    z-index: 50;
+  }
+  #toast.show { opacity: 1; }
+  #victory {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.72);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+  }
+  #victory .box {
+    background: var(--panel-bg);
+    border: 1px solid var(--accent);
+    border-radius: 12px;
+    padding: 32px 48px;
+    text-align: center;
+    min-width: 320px;
+  }
+  #victory h1 { color: var(--accent); margin-bottom: 16px; font-size: 32px; }
+  #victory .stats { text-align: left; margin-bottom: 20px; line-height: 1.9; color: var(--text); }
+  #victory .stats span { color: var(--accent); font-weight: 600; }
+  #v-play-again {
+    background: var(--accent);
+    color: var(--ocean-deep);
+    border: none;
+    border-radius: 8px;
+    padding: 10px 28px;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  #v-play-again:hover { filter: brightness(1.1); }
+</style>
+</head>
+<body>
+  <div id="hud">
+    <div class="stat"><span class="label">Fish</span><span class="value" id="hud-fish">0</span></div>
+    <div class="stat"><span class="label">Fish / sec</span><span class="value" id="hud-fps">0</span><div class="sub-label" id="hud-animosity">no penalty</div></div>
+    <div class="stat"><span class="label">Catch mult</span><span class="value" id="hud-mult">× 1.00</span></div>
+    <div class="stat"><span class="label">Heading</span><span class="value" id="hud-heading">E</span></div>
+    <div class="stat"><span class="label">Speed</span><span class="value" id="hud-speed">0 px/s</span></div>
+    <div class="stat"><span class="label">Total caught</span><span class="value" id="hud-total">0</span></div>
+    <div class="stat"><span class="label">Hull</span><span class="value" id="hud-hull">0 / 0</span></div>
+    <div class="stat" id="hud-boss-wrap" style="display:none">
+      <span class="label">Boss HP</span><span class="value" id="hud-boss">—</span>
+    </div>
+    <svg id="minimap" width="160" height="107" viewBox="0 0 160 107" aria-label="Sonar map"></svg>
+    <div class="stat animosity-stat">
+      <span class="label">Animosity</span>
+      <div class="animosity-row">
+        <div id="animosity-bar">
+          <div id="animosity-fill"></div>
+          <div id="mood-fish" class="calm"></div>
+        </div>
+        <span class="value" id="animosity-pct">A: 0%</span>
+        <span class="value" id="mood-label">Calm</span>
+      </div>
+    </div>
+  </div>
+  <svg id="world" viewBox="0 0 6400 4240"></svg>
+  <div id="buy-panel">
+    <h2>Trawler Yard</h2>
+  </div>
+  <div id="toast">The Boss Fish awakens!</div>
+  <div id="victory">
+    <div class="box">
+      <h1>Victory!</h1>
+      <div class="stats">
+        <div>Time: <span id="v-time"></span></div>
+        <div>Fish caught: <span id="v-fish"></span></div>
+        <div>Auto Trawler: Lv <span id="v-trawler"></span></div>
+        <div>Net Expansion: Lv <span id="v-net"></span></div>
+        <div>Engine Tune: Lv <span id="v-speed"></span></div>
+        <div>Fleet Escort: Lv <span id="v-fleet"></span></div>
+        <div>Chum Bait: Lv <span id="v-bait"></span></div>
+        <div>Hull Size: Lv <span id="v-hull"></span></div>
+        <div>Sonar Radar: Lv <span id="v-radar"></span></div>
+        <div>Fish Clubber: Lv <span id="v-clubber"></span></div>
+        <div>School Pacifier: Lv <span id="v-pacifier"></span></div>
+        <div>Boss damage dealt: <span id="v-dmg"></span></div>
+      </div>
+      <button id="v-play-again">Play again</button>
+    </div>
+  </div>
+
+<script>
+"use strict";
+
+// ============================================================
+// CONST — 4.1 all tuning numbers. No magic numbers elsewhere.
+// ============================================================
+const CONST = {
+  player: { speed: 110, radius: 22, turnRate: 1.4, rudderRate: 3.5 },
+  net:   { baseCost: 400, costMult: 2.0, reachPerLevel: 10, max: 10,
+           baseNear: 30, baseFar: 104, baseHalfWid: 16,
+           lenPerLevel: 0.15, widPerLevel: 0.22,
+           catchRate: 2.0,
+           escort: { near: 15, far: 56, halfWid: 10 } },
+  speed: { baseCost: 300, costMult: 2.2, perLevel: 30, max: 10 },
+  camera: { viewW: 600, viewH: 400, lerp: 4 },
+  dock:   { x: 120, y: 680, radius: 70 },
+  hull:   { baseCap: 200, tripS: 4 },
+  hullSize: { baseCost: 350, costMult: 2.2, capPerLevel: 200, max: 10 },
+  radar:  { baseCost: 500, costMult: 2.6, max: 3 },
+  fleet: { baseCost: 800, costMult: 3.0, maxShips: 6, spread: 26,
+           spreadPerLevel: 0.05, effFactor: 0.85, capPerShip: 80 },
+  bait:  { baseCost: 600, costMult: 2.5, fishPerLevel: 0.40, radiusPerLevel: 6, max: 10 },
+  mood: [ // ascending effA thresholds
+    { at: 0.0, label: 'Calm',    color: '#3ec6ff', fishState: 'calm' },
+    { at: 0.5, label: 'Wary',    color: '#e6b93e', fishState: 'wary' },
+    { at: 1.5, label: 'Angry',   color: '#d64545', fishState: 'flee' },
+    { at: 3.0, label: 'Enraged', color: '#ff2b2b', fishState: 'red' },
+  ],
+  world:  { w: 6400, h: 4240 },
+  school: { countMin: 8, countMax: 12, radius: 46,
+            fishMin: 20, fishMax: 30, respawnS: 3,
+            speedMin: 18, speedMax: 42, turnMin: 1.5, turnMax: 4,
+            fleeRadius: 260, fleeForce: 90,
+            dockSizeBonus: 0.8, dockSpeedMin: 0.07, dockSpeedMax: 1.9,
+            dockMaxDist: 6000, spawnRadius: 1000, despawnDist: 1800,
+            dockExclude: 300 },
+  // Calibrated (TRAWL-02/007): buy-whenever-affordable wins ~11min
+  trawler:{ baseCost: 250, costMult: 1.6, baseProd: 2.0, prodMult: 1.25 },
+  animosity: { divisor: 25000 },
+  clubber:{ baseCost: 500, costMult: 2.6, reduction: 0.78 },
+  pacifier: { baseCost: 2000, costMult: 3.0, reduction: 0.88 },
+  boss: { unlockTotal: 50000, unlockA: 1.0, hp: 20000, radius: 120,
+          dmgBase: 10, dmgPerFps: 0.08, passCooldown: 1.2,
+          speed: 60, turnMin: 0.8, turnMax: 2.5 },
+  // Headless sim tuning (§7 + task 008): manual catch approximation + step/cap
+  // peak shape: flat lo until manualStart, rise to manualHi over
+  // manualRamp, then decay to manualDecayTo over manualDecaySpan.
+  // Calibrated (TRAWL-03/008): buy-all wins ~12min, phase budgets hold.
+  sim: { manualLo: 0.5, manualHi: 64, manualStart: 90, manualRamp: 100,
+         manualDecayStart: 300, manualDecaySpan: 100, manualDecayTo: 44,
+         step: 1 / 60, cap: 15 * 60 },
+};
+
+// ============================================================
+// GameState — 4.2 fields + derived getters
+// ============================================================
+const state = {
+  fish: 0,
+  totalCaught: 0,
+  trawlerLevel: 0,
+  clubberLevel: 0,
+  pacifierLevel: 0,
+  netLevel: 0,
+  speedLevel: 0,
+  fleetLevel: 0,
+  baitLevel: 0,
+  hull: 0, hullSizeLevel: 0, radarLevel: 0,
+  facing: 0, // radians; last heading while idle
+  boss: null,
+  won: false,
+  time: 0,
+  animosity: function () {
+    return this.totalCaught / CONST.animosity.divisor;
+  },
+  effA: function () {
+    return this.animosity()
+      * Math.pow(CONST.clubber.reduction, this.clubberLevel)
+      * Math.pow(CONST.pacifier.reduction, this.pacifierLevel);
+  },
+  catchMult: function () {
+    return 1 / (1 + this.effA());
+  },
+  trawlerProd: function () {
+    return CONST.trawler.baseProd * Math.pow(CONST.trawler.prodMult, this.trawlerLevel);
+  },
+  fishPerSec: function () {
+    return this.trawlerProd() * this.catchMult();
+  },
+  hullCap: function () {
+    return CONST.hull.baseCap
+      + CONST.hullSize.capPerLevel * this.hullSizeLevel
+      + CONST.fleet.capPerShip * this.fleetLevel;
+  },
+  netLen: function () {
+    return (CONST.net.baseFar - CONST.net.baseNear)
+      * (1 + CONST.net.lenPerLevel * this.netLevel);
+  },
+  shipSpeed: function () {
+    return CONST.player.speed + CONST.speed.perLevel * this.speedLevel;
+  },
+  baitMult: function () {
+    return 1 + CONST.bait.fishPerLevel * this.baitLevel;
+  },
+  schoolRadius: function () {
+    return CONST.school.radius + CONST.bait.radiusPerLevel * this.baitLevel;
+  },
+  fleetCount: function () {
+    return this.fleetLevel;
+  },
+};
+
+// Camera — 4.2 module-level pan/zoom state; init to dock center
+const camera = { x: CONST.dock.x, y: CONST.dock.y };
+
+// ============================================================
+// Generators — passive production tick + manual-rate tracker
+// ============================================================
+const MANUAL_WINDOW = 3; // rolling seconds for manual fish/sec estimate
+const manualHistory = [];
+
+function noteManualCatch(n) {
+  manualHistory.push({ t: state.time, n: n });
+}
+
+function manualFps() {
+  const cutoff = state.time - MANUAL_WINDOW;
+  while (manualHistory.length > 0 && manualHistory[0].t < cutoff) manualHistory.shift();
+  let sum = 0;
+  for (const e of manualHistory) sum += e.n;
+  return sum / MANUAL_WINDOW;
+}
+
+// ============================================================
+// Upgrades — 4.3 buy table; cost/effect computed from state
+// ============================================================
+const upgrades = [
+  {
+    id: 'trawler',
+    name: 'Auto Trawler',
+    desc: 'Off-screen trawlers catch fish passively.',
+    cost: function (state) {
+      return CONST.trawler.baseCost * Math.pow(CONST.trawler.costMult, state.trawlerLevel);
+    },
+    effectText: function (state) {
+      return '= ' + state.trawlerProd().toFixed(1) + ' fish/s (× catch mult)';
+    },
+  },
+  {
+    id: 'speed',
+    name: 'Engine Tune',
+    desc: 'Faster trawler sweeps more sea.',
+    cost: function (state) {
+      return CONST.speed.baseCost * Math.pow(CONST.speed.costMult, state.speedLevel);
+    },
+    effectText: function (state) {
+      return '+' + CONST.speed.perLevel * state.speedLevel + ' px/s';
+    },
+    cap: function () { return CONST.speed.max; },
+  },
+  {
+    id: 'net',
+    name: 'Net Expansion',
+    desc: 'Bigger nets catch more per pass.',
+    cost: function (state) {
+      return CONST.net.baseCost * Math.pow(CONST.net.costMult, state.netLevel);
+    },
+    effectText: function (state) {
+      return '+' + CONST.net.reachPerLevel * state.netLevel + ' px reach';
+    },
+    cap: function () { return CONST.net.max; },
+  },
+  {
+    id: 'bait',
+    name: 'Chum Bait',
+    desc: 'Chum attracts larger schools.',
+    cost: function (state) {
+      return CONST.bait.baseCost * Math.pow(CONST.bait.costMult, state.baitLevel);
+    },
+    effectText: function (state) {
+      return '+' + Math.round(CONST.bait.fishPerLevel * state.baitLevel * 100) + '% school fish';
+    },
+    cap: function () { return CONST.bait.max; },
+  },
+  {
+    id: 'fleet',
+    name: 'Fleet Escort',
+    desc: 'Escort trawlers widen your trawl.',
+    cost: function (state) {
+      return CONST.fleet.baseCost * Math.pow(CONST.fleet.costMult, state.fleetLevel);
+    },
+    effectText: function (state) {
+      return state.fleetLevel + ' escorts'
+        + ' +' + (CONST.fleet.capPerShip * state.fleetLevel) + ' capacity';
+    },
+    cap: function () { return CONST.fleet.maxShips; },
+  },
+  {
+    id: 'hull',
+    name: 'Hull Size',
+    desc: 'Bigger holds carry more fish per trip.',
+    cost: function (state) {
+      return CONST.hullSize.baseCost * Math.pow(CONST.hullSize.costMult, state.hullSizeLevel);
+    },
+    effectText: function (state) {
+      return '+' + (CONST.hullSize.capPerLevel * state.hullSizeLevel) + ' capacity';
+    },
+    cap: function () { return CONST.hullSize.max; },
+  },
+  {
+    id: 'radar',
+    name: 'Sonar Radar',
+    desc: 'Reveals fish on the chart.',
+    cost: function (state) {
+      return CONST.radar.baseCost * Math.pow(CONST.radar.costMult, state.radarLevel);
+    },
+    effectText: function (state) {
+      return ['no radar', 'reveals schools', 'reveals boss', 'reveals school size'][state.radarLevel]
+        || 'reveals school size';
+    },
+    cap: function () { return CONST.radar.max; },
+  },
+  {
+    id: 'clubber',
+    name: 'Fish Clubber',
+    desc: 'Clubs fish into submission. Lowers animosity 20% per level.',
+    cost: function (state) {
+      return CONST.clubber.baseCost * Math.pow(CONST.clubber.costMult, state.clubberLevel);
+    },
+    effectText: function (state) {
+      const pct = Math.round((1 - Math.pow(CONST.clubber.reduction, state.clubberLevel)) * 100);
+      return '-' + pct + '% animosity';
+    },
+  },
+  {
+    id: 'pacifier',
+    name: 'School Pacifier',
+    desc: 'Sings schools calm. Lowers animosity 10% per level.',
+    cost: function (state) {
+      return CONST.pacifier.baseCost * Math.pow(CONST.pacifier.costMult, state.pacifierLevel);
+    },
+    effectText: function (state) {
+      const pct = Math.round((1 - Math.pow(CONST.pacifier.reduction, state.pacifierLevel)) * 100);
+      return '-' + pct + '% animosity';
+    },
+  },
+];
+
+const LEVEL_KEY = {
+  trawler: 'trawlerLevel', speed: 'speedLevel', net: 'netLevel',
+  bait: 'baitLevel', fleet: 'fleetLevel',
+  hull: 'hullSizeLevel', radar: 'radarLevel',
+  clubber: 'clubberLevel', pacifier: 'pacifierLevel',
+};
+
+let CHEAT = false; // cheat mode: all upgrades free (toggle with C)
+
+function buy(id) {
+  const up = upgrades.find(function (u) { return u.id === id; });
+  if (!up) return false;
+  const cap = up.cap ? up.cap(state) : Infinity;
+  if (state[LEVEL_KEY[id]] >= cap) return false; // capped upgrade — refuse above max
+  const cost = CHEAT ? 0 : up.cost(state);
+  if (state.fish < cost) return false; // assert affordable; no negative fish
+  state.fish -= cost;
+  state[LEVEL_KEY[id]]++;
+  refreshBuyPanel();
+  return true;
+}
+
+function formatFish(n) {
+  return Math.floor(n).toLocaleString();
+}
+
+// ============================================================
+// Player — 4.5 trawler position, velocity, movement
+// ============================================================
+const player = {
+  x: CONST.dock.x,
+  y: CONST.dock.y,
+  vx: 0,
+  vy: 0,
+  moving: false,
+};
+
+const keys = {};
+let rudderAngle = 0; // persistent rudder; springs back to center when released
+
+function updatePlayer(dt) {
+  let thrust = 0;
+  if (keys.ArrowUp    || keys.KeyW) thrust += 1;
+  // no reverse — down/back ignores; boat only moves forward along heading
+  let rudderInput = 0;
+  if (keys.ArrowLeft  || keys.KeyA) rudderInput -= 1;
+  if (keys.ArrowRight || keys.KeyD) rudderInput += 1;
+
+  // rudder lags input: sets fast, but decays back to center after release,
+  // so the heading keeps swinging for a moment — boat-like return lag
+  rudderAngle += (rudderInput - rudderAngle)
+    * Math.min(1, CONST.player.rudderRate * dt);
+  state.facing += rudderAngle * CONST.player.turnRate * dt;
+
+  const spd = state.shipSpeed();
+  const targetVx = Math.cos(state.facing) * spd * thrust;
+  const targetVy = Math.sin(state.facing) * spd * thrust;
+  // inertia: throttle accelerates toward target speed; no throttle → drag coasts
+  const rate = (thrust !== 0) ? 3.0 : 1.2; // approach rate per second
+  const k = Math.min(1, rate * dt);
+  player.vx += (targetVx - player.vx) * k;
+  player.vy += (targetVy - player.vy) * k;
+  player.moving = Math.hypot(player.vx, player.vy) > 1;
+  player.x += player.vx * dt;
+  player.y += player.vy * dt;
+
+  const r = CONST.player.radius;
+  player.x = Math.min(Math.max(player.x, r), CONST.world.w - r);
+  player.y = Math.min(Math.max(player.y, r), CONST.world.h - r);
+
+  // solid landmarks — push out of island/rock/wreck discs; kill inward velocity
+  // so the hull slides along the shore instead of re-penetrating each frame
+  for (const c of colliders) {
+    const dx = player.x - c.x, dy = player.y - c.y;
+    const d = Math.hypot(dx, dy);
+    const minD = c.r + r;
+    if (d > 0 && d < minD) {
+      const nx = dx / d, ny = dy / d;
+      player.x = c.x + nx * minD;
+      player.y = c.y + ny * minD;
+      const vn = player.vx * nx + player.vy * ny;
+      if (vn < 0) { player.vx -= vn * nx; player.vy -= vn * ny; }
+    }
+  }
+}
+
+// ============================================================
+// Fleet escorts — task 003: fan out perpendicular to heading;
+// catch schools like player; NO boss collision
+// ============================================================
+const escorts = [];
+
+function initFleet() {
+  for (let i = 0; i < CONST.fleet.maxShips; i++) {
+    escorts.push({
+      x: player.x,
+      y: player.y,
+      facing: 0,
+      node: nodes.escorts[i],
+    });
+  }
+}
+
+function updateFleet(dt) {
+  const f = state.facing;
+  const perpX = -Math.sin(f); // rotate heading (cos f, sin f) by +90° (screen +y down)
+  const perpY = Math.cos(f);
+  const bound = CONST.player.radius + CONST.net.reachPerLevel * state.netLevel; // clamp margin only
+  const spread = CONST.fleet.spread
+    * (1 + CONST.fleet.spreadPerLevel * state.netLevel); // net upgrade pushes escorts out
+  const active = state.fleetLevel;
+
+  for (let i = 0; i < escorts.length; i++) {
+    const e = escorts[i];
+    const idx = i + 1; // 1-based
+    if (idx > active) continue; // hidden until bought
+    const side = (idx % 2) ? 1 : -1;
+    const rank = Math.ceil(idx / 2);
+    const off = side * rank * spread;
+    e.x = Math.min(Math.max(player.x + perpX * off, bound), CONST.world.w - bound);
+    e.y = Math.min(Math.max(player.y + perpY * off, bound), CONST.world.h - bound);
+    e.facing = f;
+
+    // escort catch — same partial pickup as player net: drain school while it
+    // overlaps the escort cone (fixed escort geom, no level scaling) + hull gate
+    for (const s of schools) {
+      if (s.hidden || s.fish <= 0) continue;
+      if (!pointInNet(e, e.facing, s, CONST.net.escort, s.r)) continue;
+      if (state.hull >= state.hullCap()) continue;   // hull full → school untouched
+      let take = Math.min(s.fish, state.hullCap() - state.hull,
+        Math.max(1, Math.ceil(s.fish * CONST.net.catchRate * dt)));
+      if (take <= 0) continue;                       // rounding guard (§6)
+      s.fish -= take;
+      state.hull += take;
+      state.totalCaught += take;
+      noteManualCatch(take);
+      if (s.fish <= 0) hideSchool(s);
+    }
+  }
+}
+
+function renderFleet() {
+  for (let i = 0; i < escorts.length; i++) {
+    const e = escorts[i];
+    const active = (i + 1) <= state.fleetLevel;
+    e.node.setAttribute('display', active ? '' : 'none');
+    if (!active) continue;
+    const facingDeg = e.facing * 180 / Math.PI;
+    e.node.setAttribute('transform',
+      'translate(' + e.x.toFixed(1) + ',' + e.y.toFixed(1) +
+      ') rotate(' + facingDeg.toFixed(1) + ') scale(0.62)');
+  }
+}
+
+// ============================================================
+// SVG node tree — 4.6 built once; attrs mutated per frame only
+// ============================================================
+const nodes = {};
+
+// World-level shared state — populated in initSvg, read by gameplay:
+// colliders = solid landmarks (island/rock/wreck) that block the boat;
+// landmarkSpots = landmark centers (rare life spawns clear of them)
+const colliders = [];
+const landmarkSpots = [];
+
+function randInWorld(margin) {
+  return {
+    x: margin + Math.random() * (CONST.world.w - 2 * margin),
+    y: margin + Math.random() * (CONST.world.h - 2 * margin),
+  };
+}
+
+// Rare sea life — decorative; spawns at random spots (deeper = rarer),
+// wanders, then despawns after a lifetime. updateLife(dt) drives it.
+const NS = 'http://www.w3.org/2000/svg';
+const jelly = (g) => {
+  g.appendChild(svgEl(NS, 'path', { d: 'M -14 0 Q -14 -12 0 -12 Q 14 -12 14 0 Z',
+    fill: '#7fe3ff', opacity: '0.5' }));
+  for (let i = -2; i <= 2; i++) {
+    g.appendChild(svgEl(NS, 'path', { d: 'M ' + (i * 6) + ' 0 Q ' + (i * 6 + 3) + ' 10 ' + (i * 6) + ' 18',
+      fill: 'none', stroke: '#7fe3ff', 'stroke-width': '1.5', opacity: '0.6' }));
+  }
+};
+const turtle = (g) => {
+  g.appendChild(svgEl(NS, 'ellipse', { cx: '0', cy: '0', rx: '18', ry: '13', fill: '#2f6b4a' }));
+  g.appendChild(svgEl(NS, 'path', { d: 'M 8 0 L 22 -4 L 24 2 L 10 6 Z', fill: '#2f6b4a' }));
+  g.appendChild(svgEl(NS, 'circle', { cx: '-14', cy: '-4', r: '4', fill: '#2f6b4a' }));
+  g.appendChild(svgEl(NS, 'circle', { cx: '-15', cy: '-5', r: '1.4', fill: '#0d1c30' }));
+  g.appendChild(svgEl(NS, 'path', { d: 'M 0 -13 Q -6 -22 2 -24', fill: 'none', stroke: '#3d8a57', 'stroke-width': '3' }));
+};
+const dolphins = (g) => {
+  for (let i = 0; i < 3; i++) {
+    const dx = i * 34, dy = -Math.abs(Math.sin(i * 1.2)) * 14;
+    const d = svgEl(NS, 'g', { transform: 'translate(' + dx + ',' + dy + ')' });
+    d.appendChild(svgEl(NS, 'path', { d: 'M -14 2 Q -10 -10 0 -6 Q 6 -3 14 0 Q 6 6 0 4 Q -8 4 -14 2 Z',
+      fill: '#5b7d99' }));
+    d.appendChild(svgEl(NS, 'path', { d: 'M -2 -6 L -6 -13 L 0 -6 Z', fill: '#5b7d99' }));
+    d.appendChild(svgEl(NS, 'path', { d: 'M -10 0 L -13 -6 L -8 -1 Z', fill: '#5b7d99' }));
+    g.appendChild(d);
+  }
+};
+const whale = (g) => {
+  g.appendChild(svgEl(NS, 'ellipse', { rx: '52', ry: '22', fill: '#2c4a66' }));
+  g.appendChild(svgEl(NS, 'ellipse', { cx: '26', cy: '-14', rx: '14', ry: '9', fill: '#9fc3d8', opacity: '0.5' }));
+  g.appendChild(svgEl(NS, 'path', { d: 'M 52 0 L 66 -10 L 62 0 L 66 10 Z', fill: '#2c4a66' }));
+  g.appendChild(svgEl(NS, 'circle', { cx: '-40', cy: '-8', r: '3', fill: '#0d1c30' }));
+};
+const lifeKinds = [
+  { fn: turtle,  min: 700,  speed: 16, dur: [10, 18], cap: 5, weight: 4 },
+  { fn: jelly,   min: 1700, speed: 9,  dur: [8, 14],  cap: 6, weight: 4 },
+  { fn: dolphins,min: 2600, speed: 30, dur: [6, 12],  cap: 3, weight: 2 },
+  { fn: whale,   min: 3600, speed: 7,  dur: [12, 22], cap: 2, weight: 1 },
+];
+const lifeEntities = [];
+let lifeSpawnTimer = 3;
+
+function tryLifeSpot(minDist) {
+  for (let t = 0; t < 40; t++) {
+    const p = randInWorld(120);
+    if (Math.hypot(p.x - CONST.dock.x, p.y - CONST.dock.y) < minDist) continue;
+    if (minDist > 2000 && landmarkSpots.some(
+        q => Math.hypot(p.x - q.x, p.y - q.y) < 500)) continue;
+    return p;
+  }
+  return null;
+}
+
+function spawnLife() {
+  let totalW = 0;
+  for (const k of lifeKinds) totalW += k.weight;
+  let r = Math.random() * totalW;
+  let kind = lifeKinds[0];
+  for (const k of lifeKinds) { r -= k.weight; if (r <= 0) { kind = k; break; } }
+  if (lifeEntities.filter(e => e.kind === kind).length >= kind.cap) return;
+  const p = tryLifeSpot(kind.min);
+  if (!p) return;
+  const g = svgEl(NS, 'g');
+  kind.fn(g);
+  nodes.life.appendChild(g);
+  lifeEntities.push({
+    kind: kind, g: g,
+    x: p.x, y: p.y,
+    facing: Math.random() * Math.PI * 2,
+    turnTimer: 0,
+    speed: kind.speed * (0.7 + Math.random() * 0.6),
+    t: 0, dur: randInt(kind.dur[0], kind.dur[1]),
+  });
+}
+
+function updateLife(dt) {
+  if (!nodes.life) return;
+  lifeSpawnTimer -= dt;
+  if (lifeSpawnTimer <= 0) {
+    lifeSpawnTimer = 3 + Math.random() * 4;
+    let capTotal = 0;
+    for (const k of lifeKinds) capTotal += k.cap;
+    if (lifeEntities.length < capTotal) spawnLife();
+  }
+  for (let i = lifeEntities.length - 1; i >= 0; i--) {
+    const e = lifeEntities[i];
+    e.t += dt;
+    if (e.t >= e.dur) {
+      e.g.remove();
+      lifeEntities.splice(i, 1);
+      continue;
+    }
+    e.turnTimer -= dt;
+    if (e.turnTimer <= 0) {
+      e.facing += (Math.random() - 0.5) * 1.4;
+      e.turnTimer = 2 + Math.random() * 3;
+    }
+    e.x += Math.cos(e.facing) * e.speed * dt;
+    e.y += Math.sin(e.facing) * e.speed * dt;
+    const m = 60;
+    e.x = Math.max(m, Math.min(CONST.world.w - m, e.x));
+    e.y = Math.max(m, Math.min(CONST.world.h - m, e.y));
+    e.g.setAttribute('transform',
+      'translate(' + e.x.toFixed(1) + ',' + e.y.toFixed(1) +
+      ') rotate(' + (e.facing * 180 / Math.PI).toFixed(0) + ')');
+  }
+}
+
+function svgEl(ns, name, attrs) {
+  const el = document.createElementNS(ns, name);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  return el;
+}
+
+function initSvg() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.getElementById('world');
+
+  // ocean gradient background
+  const defs = svgEl(ns, 'defs');
+  const grad = svgEl(ns, 'linearGradient', { id: 'ocean-grad', x1: '0', y1: '0', x2: '0', y2: '1' });
+  grad.appendChild(svgEl(ns, 'stop', { offset: '0%', 'stop-color': '#0a1a2f' }));
+  grad.appendChild(svgEl(ns, 'stop', { offset: '60%', 'stop-color': '#0e2a47' }));
+  grad.appendChild(svgEl(ns, 'stop', { offset: '100%', 'stop-color': '#14406b' }));
+  defs.appendChild(grad);
+  const depth = svgEl(ns, 'radialGradient', { id: 'depth-grad',
+    cx: String(CONST.dock.x), cy: String(CONST.dock.y), r: '7300',
+    gradientUnits: 'userSpaceOnUse' });
+  depth.appendChild(svgEl(ns, 'stop', { offset: '0%', 'stop-color': '#02060c', 'stop-opacity': '0' }));
+  depth.appendChild(svgEl(ns, 'stop', { offset: '45%', 'stop-color': '#02060c', 'stop-opacity': '0.18' }));
+  depth.appendChild(svgEl(ns, 'stop', { offset: '100%', 'stop-color': '#02060c', 'stop-opacity': '0.5' }));
+  defs.appendChild(depth);
+  svg.appendChild(defs);
+  svg.appendChild(svgEl(ns, 'rect', { x: '0', y: '0', width: String(CONST.world.w),
+    height: String(CONST.world.h), fill: 'url(#ocean-grad)' }));
+  svg.appendChild(svgEl(ns, 'rect', { x: '0', y: '0', width: String(CONST.world.w),
+    height: String(CONST.world.h), fill: 'url(#depth-grad)' }));
+
+  // tiled water shader — pure speckle noise, no gradients (soft gradient
+  // blobs tile as visible squares where tile corners meet); pseudo-random
+  // seeded dots, tile 240 so repetition is far apart; phase drifts in
+  // render() (JS-set pattern x/y)
+  let rseed = 1337;
+  const prand = function () {
+    rseed = (rseed * 1664525 + 1013904223) >>> 0;
+    return rseed / 4294967296;
+  };
+  const WT = 240;
+  const tex = svgEl(ns, 'pattern', { id: 'water-tex', width: String(WT), height: String(WT),
+    patternUnits: 'userSpaceOnUse' });
+  for (let i = 0; i < 34; i++) {
+    tex.appendChild(svgEl(ns, 'circle', {
+      cx: String(Math.round(prand() * WT)), cy: String(Math.round(prand() * WT)),
+      r: String((1 + prand() * 1.6).toFixed(1)),
+      fill: 'rgba(185,232,255,' + (0.06 + prand() * 0.14).toFixed(2) + ')',
+    }));
+  }
+  // sparse bigger glints — same noise, larger r, breaks up pure fine grain
+  for (let i = 0; i < 8; i++) {
+    tex.appendChild(svgEl(ns, 'circle', {
+      cx: String(Math.round(prand() * WT)), cy: String(Math.round(prand() * WT)),
+      r: String((2.6 + prand() * 2).toFixed(1)),
+      fill: 'rgba(200,238,255,' + (0.10 + prand() * 0.10).toFixed(2) + ')',
+    }));
+  }
+  defs.appendChild(tex);
+  nodes.waterPattern = tex;
+  svg.appendChild(svgEl(ns, 'rect', { id: 'water-overlay', x: '0', y: '0',
+    width: String(CONST.world.w), height: String(CONST.world.h), fill: 'url(#water-tex)' }));
+
+  // dock pier — static visual (design §4.5); fixed at CONST.dock, built once
+  const dock = svgEl(ns, 'g', { id: 'dock' });
+  const px = CONST.dock.x, py = CONST.dock.y;
+  for (let i = -2; i <= 2; i++) {
+    dock.appendChild(svgEl(ns, 'rect', {
+      x: String(px + i * 26 - 5), y: String(py - 16),
+      width: '10', height: '42', fill: '#3a2410',
+    })); // pilings into water
+  }
+  dock.appendChild(svgEl(ns, 'rect', {
+    x: String(px - 62), y: String(py - 22),
+    width: '124', height: '18', rx: '4',
+    fill: '#6b4523', stroke: '#3a2410', 'stroke-width': '2',
+  })); // deck
+  dock.appendChild(svgEl(ns, 'rect', {
+    x: String(px - 62), y: String(py - 22),
+    width: '124', height: '4', rx: '2', fill: '#8a5a2e',
+  })); // deck top highlight
+  svg.appendChild(dock);
+
+  // Scatter — small ambient detail (rocks, seaweed, sparkle), no gameplay effect
+  const scatter = svgEl(ns, 'g', { id: 'scatter', opacity: '0.8' });
+  for (let i = 0; i < 160; i++) {
+    const p = randInWorld(20);
+    if (Math.hypot(p.x - CONST.dock.x, p.y - CONST.dock.y) < 260) { i--; continue; }
+    const roll = Math.random();
+    let el;
+    if (roll < 0.4) { // seaweed tuft
+      el = svgEl(ns, 'path', {
+        d: 'M 0 0 Q -2 -6 1 -10 Q 4 -6 2 -14',
+        fill: 'none', stroke: '#1f5b3a', 'stroke-width': '2',
+      });
+    } else if (roll < 0.75) { // pebble
+      el = svgEl(ns, 'ellipse', { rx: '3', ry: '2', fill: '#27435f' });
+    } else { // surface sparkle
+      el = svgEl(ns, 'circle', { r: '1.5', fill: '#b8e4ff' });
+    }
+    el.setAttribute('transform',
+      'translate(' + p.x.toFixed(1) + ',' + p.y.toFixed(1) + ')');
+    scatter.appendChild(el);
+  }
+  svg.appendChild(scatter);
+
+  // Landmarks — spaced visual features: islands, rock clusters, buoys, wrecks.
+  // Solid kinds (island/rock/wreck) get colliders — boat cannot drive over
+  const landmarks = svgEl(ns, 'g', { id: 'landmarks' });
+  for (let i = 0; i < 16; i++) {
+    let p;
+    for (let t = 0; t < 30; t++) {
+      p = randInWorld(150);
+      const nearDock = Math.hypot(p.x - CONST.dock.x, p.y - CONST.dock.y) < 420;
+      const nearLm = landmarkSpots.some(
+        q => Math.hypot(p.x - q.x, p.y - q.y) < 900);
+      if (!nearDock && !nearLm) break;
+      p = null;
+    }
+    if (!p) continue;
+    landmarkSpots.push(p);
+    const kind = i % 4;
+    if (kind === 0) { // island: sand rim + green crown
+      const g = svgEl(ns, 'g', { transform: 'translate(' + p.x + ',' + p.y + ')' });
+      g.appendChild(svgEl(ns, 'ellipse', { rx: '46', ry: '30', fill: '#2a6b45' }));
+      g.appendChild(svgEl(ns, 'ellipse', { rx: '50', ry: '33', fill: '#d8c48a', opacity: '0.35' }));
+      g.appendChild(svgEl(ns, 'ellipse', { rx: '26', ry: '16', fill: '#3d8a57' }));
+      g.appendChild(svgEl(ns, 'path', { d: 'M -8 4 Q -4 -14 2 -20 Q 6 -8 4 4 Z',
+        fill: '#5a3d1e' })); // palm trunk
+      g.appendChild(svgEl(ns, 'path', { d: 'M 2 -20 Q -10 -26 -18 -18 Q -8 -14 0 -18 Z M 2 -20 Q 12 -28 22 -22 Q 12 -18 4 -18 Z',
+        fill: '#3f8a4f' })); // fronds
+      landmarks.appendChild(g);
+      colliders.push({ x: p.x, y: p.y, r: 55 });
+    } else if (kind === 1) { // rock cluster
+      const g = svgEl(ns, 'g', { transform: 'translate(' + p.x + ',' + p.y + ')' });
+      g.appendChild(svgEl(ns, 'ellipse', { cx: '-12', cy: '4', rx: '14', ry: '9', fill: '#2c4257' }));
+      g.appendChild(svgEl(ns, 'ellipse', { cx: '10', cy: '6', rx: '10', ry: '7', fill: '#35536e' }));
+      g.appendChild(svgEl(ns, 'ellipse', { cx: '0', cy: '-4', rx: '9', ry: '7', fill: '#40617e' }));
+      landmarks.appendChild(g);
+      colliders.push({ x: p.x, y: p.y, r: 20 });
+    } else if (kind === 2) { // buoy: post + float + light
+      const g = svgEl(ns, 'g', { transform: 'translate(' + p.x + ',' + p.y + ')' });
+      g.appendChild(svgEl(ns, 'rect', { x: '-2', y: '-26', width: '4', height: '24', fill: '#8a5a2e' }));
+      g.appendChild(svgEl(ns, 'circle', { cy: '-6', r: '9', fill: '#d64545' }));
+      g.appendChild(svgEl(ns, 'circle', { cy: '-10', r: '3', fill: '#ffd166' }));
+      landmarks.appendChild(g);
+    } else { // shallow wreck: ribs + mast
+      const g = svgEl(ns, 'g', { transform: 'translate(' + p.x + ',' + p.y + ')' });
+      g.appendChild(svgEl(ns, 'path', { d: 'M -22 6 L 24 6', stroke: '#6b4523', 'stroke-width': '5', fill: 'none' }));
+      g.appendChild(svgEl(ns, 'path', { d: 'M -12 -8 L -12 6 M 0 -14 L 0 6 M 12 -6 L 12 6',
+        stroke: '#5a3d1e', 'stroke-width': '4', fill: 'none' }));
+      g.appendChild(svgEl(ns, 'line', { x1: '-2', y1: '-6', x2: '-2', y2: '-34', stroke: '#8a5a2e', 'stroke-width': '3' }));
+      g.appendChild(svgEl(ns, 'path', { d: 'M -2 -34 L -2 -14 L 14 -22 Z', fill: '#7c5a33' }));
+      landmarks.appendChild(g);
+      colliders.push({ x: p.x, y: p.y, r: 26 });
+    }
+  }
+  svg.appendChild(landmarks);
+
+  // Rare sea life — dynamic layer: spawnLife/updateLife create, wander, despawn
+  const life = svgEl(ns, 'g', { id: 'life', 'pointer-events': 'none' });
+  svg.appendChild(life);
+  nodes.life = life;
+
+  // layer order: schools (task 003) → trawler → escorts → fx → boss
+  const schools = svgEl(ns, 'g', { id: 'schools' });
+  svg.appendChild(schools);
+
+  // Sprites are mirror-symmetric about the fore-aft axis (x): rotation by
+  // any heading never shows the boat "upside down". Bow points +x, stern -x.
+  const wake = svgEl(ns, 'path', { id: 'wake',
+    d: 'M -15 1.5 L -25.5 0 L -15 -1.5 Z',
+    fill: 'rgba(200,235,255,0.5)', opacity: '0' });
+
+  const net = svgEl(ns, 'path', { id: 'net',
+    d: 'M -30 0 L -104 -18 L -86 0 L -104 18 Z',
+    fill: 'rgba(0,180,180,0.45)' });
+
+  const hull = svgEl(ns, 'path', { id: 'hull',
+    d: 'M -19.4 -2.2 L -19.4 2.2 Q -1.5 11.3 19.4 0 Q -1.5 -11.3 -19.4 -2.2 Z',
+    fill: '#c2410c', stroke: '#7c2d12', 'stroke-width': '1.5' });
+
+  const deck = svgEl(ns, 'path', { id: 'deck',
+    d: 'M -7.5 -3.7 L 6 -3.7 L 10.5 0 L 6 3.7 L -7.5 3.7 Z',
+    fill: '#d8b46a', stroke: '#92631f', 'stroke-width': '1' });
+
+  const trawler = svgEl(ns, 'g', { id: 'trawler' });
+  trawler.appendChild(wake); // prop-wash foam, centered, short — stays clear of net
+  trawler.appendChild(net);  // net trails aft (local -x), drawn over wake
+  trawler.appendChild(hull);
+  trawler.appendChild(deck);
+  svg.appendChild(trawler);
+
+  // fleet escorts — prebuilt once per maxShips; show/hide by fleetLevel (task 003)
+  const escortGroups = [];
+  for (let i = 0; i < CONST.fleet.maxShips; i++) {
+    const g = svgEl(ns, 'g', { id: 'escort-' + i, display: 'none' });
+    g.appendChild(svgEl(ns, 'path', { d: 'M -13 2 L -24 0 L -13 -2 Z',
+      fill: 'rgba(200,235,255,0.45)' })); // wake
+    g.appendChild(svgEl(ns, 'path', { d: 'M -15 0 L -56 -10 L -46 0 L -56 10 Z',
+      fill: 'rgba(0,180,180,0.35)' })); // net
+    g.appendChild(svgEl(ns, 'path', { d: 'M -16 -2 L -16 2 Q -1 9 16 0 Q -1 -9 -16 -2 Z',
+      fill: '#b45309', stroke: '#7c2d12', 'stroke-width': '1.2' })); // hull
+    g.appendChild(svgEl(ns, 'path', { d: 'M -6 -3 L 5 -3 L 9 0 L 5 3 L -6 3 Z',
+      fill: '#d8b46a', stroke: '#92631f', 'stroke-width': '0.8' })); // deck
+    svg.appendChild(g);
+    escortGroups.push(g);
+  }
+
+  const fx = svgEl(ns, 'g', { id: 'fx' });
+  svg.appendChild(fx);
+
+  // boss layer — large menacing fish, hidden until unlock (built once)
+  const boss = svgEl(ns, 'g', { id: 'boss', display: 'none' });
+  boss.appendChild(svgEl(ns, 'path', { d: 'M -95 0 L -135 -34 L -120 0 L -135 34 Z',
+    fill: '#0e1b2c', stroke: '#050c15', 'stroke-width': '2' })); // tail
+  boss.appendChild(svgEl(ns, 'path', { d: 'M -40 -48 L -28 -76 L -14 -50 L 2 -84 L 18 -52 L 36 -74 L 52 -46',
+    fill: 'none', stroke: '#33465c', 'stroke-width': '7',
+    'stroke-linejoin': 'round', 'stroke-linecap': 'round' })); // dorsal spikes
+  boss.appendChild(svgEl(ns, 'ellipse', { cx: '0', cy: '0', rx: '110', ry: '55',
+    fill: '#152a42', stroke: '#050c15', 'stroke-width': '3' })); // body
+  boss.appendChild(svgEl(ns, 'path', { d: 'M -70 30 Q 0 60 70 22', fill: 'none',
+    stroke: '#0d1c30', 'stroke-width': '8', 'stroke-linecap': 'round' })); // jaw line
+  boss.appendChild(svgEl(ns, 'circle', { cx: '46', cy: '-24', r: '11', fill: '#ff2b2b' })); // red eye
+  boss.appendChild(svgEl(ns, 'circle', { cx: '48', cy: '-24', r: '4.5', fill: '#000000' })); // pupil
+  boss.appendChild(svgEl(ns, 'path', { d: 'M 80 -6 Q 94 2 104 10', fill: 'none',
+    stroke: '#9fb0c4', 'stroke-width': '3' })); // mouth
+  boss.appendChild(svgEl(ns, 'path', { d: 'M 92 6 L 97 15 L 102 7 Z M 100 4 L 105 13 L 110 5 Z',
+    fill: '#ffffff' })); // teeth
+  boss.appendChild(svgEl(ns, 'rect', { x: '-80', y: '-95', width: String(BOSS_HP_W),
+    height: '10', rx: '5', fill: '#0a1420', stroke: '#1d4a7a', 'stroke-width': '1' }));
+  const bossHpFill = svgEl(ns, 'rect', { x: '-80', y: '-95', width: String(BOSS_HP_W),
+    height: '10', rx: '5', fill: '#d64545' });
+  boss.appendChild(bossHpFill);
+  svg.appendChild(boss);
+
+  nodes.svg = svg;
+  nodes.dock = dock;
+  nodes.schools = schools;
+  nodes.trawler = trawler;
+  nodes.wake = wake;
+  nodes.net = net;
+  nodes.hull = hull;
+  nodes.deck = deck;
+  nodes.escorts = escortGroups;
+  nodes.fx = fx;
+  nodes.boss = boss;
+  nodes.bossHpFill = bossHpFill;
+}
+
+// ============================================================
+// Radar minimap — 4.6 prebuilt nodes; attr-only per frame
+// ============================================================
+const MINIMAP_SCALE = 40; // world px → minimap px (160×106 ≈ 6400×4240/40)
+
+function initMinimap() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const mm = document.getElementById('minimap');
+
+  // bg + dock anchor — fixed once
+  mm.appendChild(svgEl(ns, 'rect', {
+    x: '0', y: '0', width: '160', height: '107', rx: '4',
+    fill: 'rgba(10,26,47,0.55)',
+  }));
+  mm.appendChild(svgEl(ns, 'circle', {
+    cx: (CONST.dock.x / MINIMAP_SCALE).toFixed(2),
+    cy: (CONST.dock.y / MINIMAP_SCALE).toFixed(2),
+    r: '2.5', fill: '#e6b93e',
+  }));
+
+  // player arrow — triangle pointing +x, rotated by facing
+  const playerNode = svgEl(ns, 'g');
+  playerNode.appendChild(svgEl(ns, 'polygon', {
+    points: '4,0 -3,-2.6 -3,2.6',
+    fill: '#3ec6ff', stroke: '#cfe6ff', 'stroke-width': '0.5',
+  }));
+  mm.appendChild(playerNode);
+
+  // school dots — one per countMax slot, r=2 (scaled at L3)
+  const dots = [];
+  for (let i = 0; i < CONST.school.countMax; i++) {
+    const d = svgEl(ns, 'circle', { cx: '0', cy: '0', r: '2', fill: '#6fd3ff' });
+    mm.appendChild(d);
+    dots.push(d);
+  }
+
+  // boss dot — hidden until radarLevel >= 2
+  const bossNode = svgEl(ns, 'circle', {
+    cx: '0', cy: '0', r: '3', fill: '#ff2b2b', display: 'none',
+  });
+  mm.appendChild(bossNode);
+
+  nodes.minimap = mm;
+  nodes.minimapPlayer = playerNode;
+  nodes.minimapDots = dots;
+  nodes.minimapBoss = bossNode;
+}
+
+function renderMinimap() {
+  const s = MINIMAP_SCALE;
+
+  // player — always visible, rotated by facing
+  nodes.minimapPlayer.setAttribute('transform',
+    'translate(' + (player.x / s).toFixed(1) + ',' + (player.y / s).toFixed(1) +
+    ') rotate(' + (state.facing * 180 / Math.PI).toFixed(1) + ')');
+
+  // schools — visible iff radarLevel >= 1 and school exists/not hidden
+  const showSchools = state.radarLevel >= 1;
+  const sizeOn = state.radarLevel >= 3;
+  for (let i = 0; i < CONST.school.countMax; i++) {
+    const d = nodes.minimapDots[i];
+    const sc = schools[i];
+    if (showSchools && sc && !sc.hidden) {
+      d.setAttribute('display', '');
+      d.setAttribute('cx', (sc.x / s).toFixed(1));
+      d.setAttribute('cy', (sc.y / s).toFixed(1));
+      const r = (sizeOn && sc.fish > 0) ? 2 + Math.min(4, sc.fish / 60) : 2;
+      d.setAttribute('r', r.toFixed(1));
+    } else {
+      d.setAttribute('display', 'none');
+    }
+  }
+
+  // boss — visible iff radarLevel >= 2 and boss exists
+  const b = state.boss;
+  if (b && state.radarLevel >= 2) {
+    nodes.minimapBoss.setAttribute('display', '');
+    nodes.minimapBoss.setAttribute('cx', (b.x / s).toFixed(1));
+    nodes.minimapBoss.setAttribute('cy', (b.y / s).toFixed(1));
+  } else {
+    nodes.minimapBoss.setAttribute('display', 'none');
+  }
+}
+
+// ============================================================
+// Schools — 4.4 spawn, collision, catch
+// ============================================================
+const PARTICLE_RISE = 40;   // px rise over 1s particle lifetime
+const PARTICLE_SPREAD = 30; // px jitter around school center
+
+function randInt(min, max) {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+const schools = [];
+
+function placeSchool(s) {
+  const margin = s.r + 30;
+  const tries = 12;
+  let bx = margin, by = margin;
+  for (let i = 0; i < tries; i++) {
+    // spawn relative to the boat — ring offset so fish are always reachable
+    const ang = Math.random() * Math.PI * 2;
+    const dist = CONST.school.spawnRadius * (0.35 + Math.random() * 0.65);
+    bx = player.x + Math.cos(ang) * dist;
+    by = player.y + Math.sin(ang) * dist;
+    if (Math.hypot(bx - CONST.dock.x, by - CONST.dock.y) < CONST.school.dockExclude) continue;
+    bx = Math.max(margin, Math.min(CONST.world.w - margin, bx));
+    by = Math.max(margin, Math.min(CONST.world.h - margin, by));
+    let ok = true;
+    for (const o of schools) {
+      if (o === s) continue;
+      if (Math.hypot(bx - o.x, by - o.y) < s.r + o.r + 30) { ok = false; break; }
+    }
+    if (ok) break;
+  }
+  s.x = bx; s.y = by;
+  s.r = state.schoolRadius() * dockScaleFor(s.x, s.y); // bigger schools far from dock
+}
+
+function freshSchool() {
+  return {
+    x: 0, y: 0, r: state.schoolRadius(),
+    vx: 0, vy: 0, turnTimer: 0,
+    fish: 0, hidden: false, respawnTimer: 0,
+    node: null, glyphN: -1,
+  };
+}
+
+function buildSchoolNode(s) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const g = svgEl(ns, 'g');
+  nodes.schools.appendChild(g);
+  s.node = g;
+  return g;
+}
+
+function dockScaleFor(x, y) {
+  const dockDist = Math.hypot(x - CONST.dock.x, y - CONST.dock.y);
+  return 1 + CONST.school.dockSizeBonus
+    * Math.min(1, dockDist / CONST.school.dockMaxDist);
+}
+
+function dockSpeedFactor(x, y) {
+  const dockDist = Math.hypot(x - CONST.dock.x, y - CONST.dock.y);
+  const t = Math.min(1, dockDist / CONST.school.dockMaxDist);
+  // quadratic: near dock ~still, offshore accelerates fast — need speed upgrades
+  return CONST.school.dockSpeedMin
+    + (CONST.school.dockSpeedMax - CONST.school.dockSpeedMin) * t * t;
+}
+
+function spawnSchool(placer) {
+  const s = freshSchool();
+  (placer || placeSchool)(s);
+  s.fish = Math.round(randInt(CONST.school.fishMin, CONST.school.fishMax)
+    * state.baitMult() * dockScaleFor(s.x, s.y));
+  buildSchoolNode(s);
+  schools.push(s);
+  return s;
+}
+
+// initial population — spread across the whole map (not just around the dock)
+// so the radar shows fish everywhere; caught/left-behind schools still respawn
+// near the player via placeSchool, keeping local supply while exploring
+function placeSchoolAnywhere(s) {
+  const margin = s.r + 30;
+  const tries = 16;
+  let bx = margin, by = margin;
+  for (let i = 0; i < tries; i++) {
+    bx = margin + Math.random() * (CONST.world.w - 2 * margin);
+    by = margin + Math.random() * (CONST.world.h - 2 * margin);
+    if (Math.hypot(bx - CONST.dock.x, by - CONST.dock.y) < CONST.school.dockExclude) continue;
+    let ok = true;
+    for (const o of schools) {
+      if (o === s) continue;
+      if (Math.hypot(bx - o.x, by - o.y) < s.r + o.r + 30) { ok = false; break; }
+    }
+    if (ok) break;
+  }
+  s.x = bx; s.y = by;
+  s.r = state.schoolRadius() * dockScaleFor(s.x, s.y); // bigger schools far from dock
+}
+
+function spawnSchools() {
+  const count = randInt(CONST.school.countMin, CONST.school.countMax);
+  for (let i = 0; i < count; i++) spawnSchool(placeSchoolAnywhere);
+}
+
+function respawnSchool(s) {
+  s.hidden = false;
+  s.respawnTimer = 0;
+  s.r = state.schoolRadius();
+  placeSchool(s);
+  s.fish = Math.round(randInt(CONST.school.fishMin, CONST.school.fishMax)
+    * state.baitMult() * dockScaleFor(s.x, s.y));
+  s.glyphN = -1;
+}
+
+function hideSchool(s) {
+  s.fish = 0;
+  s.hidden = true;
+  s.respawnTimer = CONST.school.respawnS;
+  s.glyphN = -1;
+}
+
+// pointInNet(ship, facing, point, geom, radius) — disc-vs-cone test (design §4.5).
+// Cone mirrors net graphic. radius = catch-target disc (school r); only 30% of
+// the radius inflates the cone — the net must actually overlap the fish body,
+// not just clip its outer fringe.
+// player passes CONST.net (level-scaled geometry);
+// escort passes CONST.net.escort (fixed near/far/halfWid, no scaling).
+function pointInNet(ship, facing, point, geom, radius) {
+  const hx = Math.cos(facing), hy = Math.sin(facing);
+  const dx = point.x - ship.x, dy = point.y - ship.y;
+  const along = -(dx * hx + dy * hy);          // -dot(d, heading)
+  if (!Number.isFinite(along) || along < 0) return false;
+  const perp = Math.abs(dx * hy - dy * hx);    // |cross(d, heading)|
+  const lenScale = 1 + (geom.lenPerLevel || 0) * state.netLevel;
+  const widScale = 1 + (geom.widPerLevel || 0) * state.netLevel;
+  const near = (geom.baseNear || geom.near) * lenScale;
+  const far = (geom.baseFar || geom.far) * lenScale;
+  const R = (radius || 0) * 0.3;
+  if (along < near - R || along > far + R) return false; // disc vs cone span
+  const t = Math.max(0, Math.min(1, (along - near) / (far - near)));
+  const halfWid = (geom.baseHalfWid || geom.halfWid) * widScale * t + R;
+  return Number.isFinite(halfWid) && perp <= halfWid;
+}
+
+function updateSchools(dt) {
+  for (const s of schools) {
+    if (s.hidden) {
+      s.respawnTimer -= dt;
+      if (s.respawnTimer <= 0) respawnSchool(s);
+      continue;
+    }
+    if (s.fish <= 0) { hideSchool(s); continue; }
+    // despawn when the boat leaves the school behind — otherwise schools stay
+    // at the dock forever and the far map has no fish; respawnTimer re-summons
+    // them near the player after the standard delay
+    if (Math.hypot(s.x - player.x, s.y - player.y) > CONST.school.despawnDist) {
+      hideSchool(s);
+      continue;
+    }
+
+    // motion — wander + flee (design §4.3); all direction-change scales with
+    // dock distance: dockside fish stay placid, offshore schools turn/evade hard
+    const dsf = dockSpeedFactor(s.x, s.y);
+    s.turnTimer -= dt;
+    if (s.turnTimer <= 0) {
+      const h = Math.random() * Math.PI * 2;
+      const sp = CONST.school.speedMin
+        + Math.random() * (CONST.school.speedMax - CONST.school.speedMin);
+      s.vx = Math.cos(h) * sp * dsf;
+      s.vy = Math.sin(h) * sp * dsf;
+      s.turnTimer = (CONST.school.turnMin
+        + Math.random() * (CONST.school.turnMax - CONST.school.turnMin))
+        * (1.4 - dsf * 0.5); // near dock: fewer heading changes
+    }
+    const fdx = s.x - player.x, fdy = s.y - player.y;
+    const fdist = Math.hypot(fdx, fdy);
+    // flee trigger distance + strength scale with dock factor too
+    if (fdist < CONST.school.fleeRadius * dsf && fdist > 0.001) {
+      s.vx += (fdx / fdist) * CONST.school.fleeForce * dsf * dt;
+      s.vy += (fdy / fdist) * CONST.school.fleeForce * dsf * dt;
+      const cap = CONST.school.speedMax * 1.6 * dsf;
+      const spd = Math.hypot(s.vx, s.vy);
+      if (spd > cap) { s.vx *= cap / spd; s.vy *= cap / spd; }
+    }
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    s.x = Math.max(s.r, Math.min(CONST.world.w - s.r, s.x));
+    s.y = Math.max(s.r, Math.min(CONST.world.h - s.r, s.y));
+
+    // player catch — partial pickup: while the school overlaps the net cone,
+    // drain it gradually (rate × remaining per second, min 1/tick) so a brief
+    // cross scoops a share instead of all-or-nothing; hull gates capacity
+    if (!pointInNet(player, state.facing, s, CONST.net, s.r)) continue;
+    if (state.hull >= state.hullCap()) continue;   // hull full → school untouched
+    let take = Math.min(s.fish, state.hullCap() - state.hull,
+      Math.max(1, Math.ceil(s.fish * CONST.net.catchRate * dt)));
+    if (take <= 0) continue;                       // rounding guard (§6)
+    s.fish -= take;
+    state.hull += take;
+    state.totalCaught += take;
+    noteManualCatch(take);
+    if (s.fish <= 0) hideSchool(s);
+  }
+}
+
+function rebuildSchoolGlyphs(s, n) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const g = s.node;
+  while (g.firstChild) g.removeChild(g.firstChild);
+  for (let i = 0; i < n; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const rad = Math.random() * s.r * 0.75;
+    const fish = svgEl(ns, 'g', { transform:
+      'translate(' + (Math.cos(ang) * rad).toFixed(1) + ',' + (Math.sin(ang) * rad).toFixed(1) + ')' });
+    fish.appendChild(svgEl(ns, 'ellipse', { cx: '-1.5', cy: '0', rx: '3.5', ry: '2', fill: '#6fd3ff' }));
+    fish.appendChild(svgEl(ns, 'path', { d: 'M 2.5 0 L 6 -2.5 L 6 2.5 Z', fill: '#3f9fd8' }));
+    g.appendChild(fish);
+  }
+}
+
+function renderSchools() {
+  for (const s of schools) {
+    const g = s.node;
+    if (s.hidden) {
+      g.setAttribute('display', 'none');
+      continue;
+    }
+    g.setAttribute('display', '');
+    // rotate whole school to face its velocity — motion direction at a glance
+    // glyph head points −x, so flip 180° to lead with the head
+    const fdeg = Math.atan2(s.vy, s.vx) * 180 / Math.PI + 180;
+    g.setAttribute('transform',
+      'translate(' + s.x.toFixed(1) + ',' + s.y.toFixed(1) + ') rotate(' + fdeg.toFixed(1) + ')');
+    const n = Math.max(1, Math.min(14,
+      Math.round(s.fish / 4 * dockScaleFor(s.x, s.y))));
+    if (n !== s.glyphN) { rebuildSchoolGlyphs(s, n); s.glyphN = n; }
+  }
+}
+
+// Wake puffs — bubbles shed behind the stern; shows motion direction
+const wakePuffs = [];
+let wakeAcc = 0;
+
+function updateWake(dt) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const spd = Math.hypot(player.vx, player.vy);
+  const ratio = Math.min(spd / CONST.player.speed, 1);
+  if (ratio > 0.15) {
+    wakeAcc += dt;
+    while (wakeAcc > 0.04) { // ~25 puffs/sec at speed
+      wakeAcc -= 0.04;
+      const hx = Math.cos(state.facing), hy = Math.sin(state.facing);
+      const px = player.x - hx * 30 + (Math.random() - 0.5) * 12;
+      const py = player.y - hy * 36 + (Math.random() - 0.5) * 12;
+      const el = svgEl(ns, 'circle', { r: '0', fill: '#e8f6ff' });
+      if (!nodes.fx) continue;
+      nodes.fx.appendChild(el);
+      wakePuffs.push({
+        el: el, x: px, y: py, t: 0,
+        dur: 0.8 + Math.random() * 0.5,
+        r0: 2.5 + Math.random() * 2,
+      });
+    }
+  }
+  for (let i = wakePuffs.length - 1; i >= 0; i--) {
+    const p = wakePuffs[i];
+    p.t += dt;
+    if (p.t >= p.dur) { p.el.remove(); wakePuffs.splice(i, 1); continue; }
+    const k = p.t / p.dur;
+    p.el.setAttribute('transform', 'translate(' + p.x.toFixed(1) + ',' + p.y.toFixed(1) + ')');
+    p.el.setAttribute('opacity', (0.4 * ratio * (1 - k)).toFixed(2));
+    p.el.setAttribute('r', (p.r0 * (1 + 0.5 * k)).toFixed(1));
+  }
+}
+
+// ============================================================
+// Boss Fish — 4.4 unlock once; overlap damage; victory
+// ============================================================
+const BOSS_HP_W = 160; // px width of boss HP bar (above boss)
+let bossSpawned = false;
+let toastTimer = 0;
+
+function spawnBossIfUnlocked() {
+  if (bossSpawned) return;            // exactly once
+  if (state.boss) return;             // safety: never twice
+  if (state.totalCaught < CONST.boss.unlockTotal) return;
+  if (state.effA() > CONST.boss.unlockA) return;
+  spawnBoss();
+}
+
+function spawnBoss() {
+  bossSpawned = true;
+  state.boss = {
+    x: CONST.world.w / 2,
+    y: CONST.world.h / 2,
+    r: CONST.boss.radius,
+    hp: CONST.boss.hp,
+    maxHp: CONST.boss.hp,
+    vx: 0, vy: 0, turnTimer: 0,
+    lastHit: -Infinity,               // cooldown guard (pass pattern, task 003)
+    dmgDealt: 0,
+  };
+  showBossToast();
+}
+
+function updateBoss(dt) {
+  const b = state.boss;
+  if (!b) return;
+  if (b.hp <= 0) { triggerVictory(); return; }
+
+  // patrol — wander, no flee (design §4.3)
+  b.turnTimer -= dt;
+  if (b.turnTimer <= 0) {
+    const h = Math.random() * Math.PI * 2;
+    b.vx = Math.cos(h) * CONST.boss.speed;
+    b.vy = Math.sin(h) * CONST.boss.speed;
+    b.turnTimer = CONST.boss.turnMin
+      + Math.random() * (CONST.boss.turnMax - CONST.boss.turnMin);
+  }
+  b.x += b.vx * dt;
+  b.y += b.vy * dt;
+  b.x = Math.max(b.r, Math.min(CONST.world.w - b.r, b.x));
+  b.y = Math.max(b.r, Math.min(CONST.world.h - b.r, b.y));
+
+  const dist = Math.hypot(player.x - b.x, player.y - b.y);
+  if (dist >= CONST.player.radius + b.r) return;
+  if (state.time - b.lastHit < CONST.boss.passCooldown) return;
+
+  b.lastHit = state.time;
+  const dmg = CONST.boss.dmgBase + CONST.boss.dmgPerFps * state.fishPerSec();
+  b.hp -= dmg;
+  b.dmgDealt += dmg;
+  spawnDamageParticles(b.x, b.y, dmg);
+  if (b.hp <= 0) triggerVictory();
+}
+
+function renderBoss() {
+  const g = nodes.boss;
+  const b = state.boss;
+  if (!b) { g.setAttribute('display', 'none'); return; }
+  g.setAttribute('display', '');
+  g.setAttribute('transform', 'translate(' + b.x.toFixed(1) + ',' + b.y.toFixed(1) + ')');
+  const k = Math.max(0, Math.min(1, b.hp / b.maxHp));
+  nodes.bossHpFill.setAttribute('width', (BOSS_HP_W * k).toFixed(1));
+}
+
+function spawnDamageParticles(x, y, n) {
+  if (!nodes.fx) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  const el = svgEl(ns, 'text', {
+    x: '0', y: '0', fill: '#ff5555', 'font-size': '16',
+    'text-anchor': 'middle', 'font-weight': 'bold',
+  });
+  el.textContent = '-' + Math.ceil(n);
+  nodes.fx.appendChild(el);
+  particles.push({ el: el, x: x, y: y, t: 0, dur: 0.8 });
+}
+
+function showToast(text) {
+  const t = document.getElementById('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2600);
+}
+
+function showBossToast() {
+  showToast('The Boss Fish awakens!');
+}
+
+// updateDock(dt) — design §4.5: hull > 0 over dock → unload to wallet
+function updateDock(dt) {
+  if (state.hull <= 0) return; // §6: no-op when hull empty
+  const dist = Math.hypot(player.x - CONST.dock.x, player.y - CONST.dock.y);
+  if (dist >= CONST.dock.radius + CONST.player.radius) return;
+  const n = state.hull;
+  state.fish += state.hull;
+  state.hull = 0;
+  showToast('Unloaded +' + formatFish(n) + ' fish');
+}
+
+function triggerVictory() {
+  if (state.won) return;
+  state.won = true;
+
+  const m = Math.floor(state.time / 60);
+  const s = Math.floor(state.time % 60);
+  document.getElementById('v-time').textContent =
+    String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  document.getElementById('v-fish').textContent = formatFish(state.totalCaught);
+  document.getElementById('v-trawler').textContent = String(state.trawlerLevel);
+  document.getElementById('v-net').textContent = String(state.netLevel);
+  document.getElementById('v-speed').textContent = String(state.speedLevel);
+  document.getElementById('v-fleet').textContent = String(state.fleetLevel);
+  document.getElementById('v-bait').textContent = String(state.baitLevel);
+  document.getElementById('v-hull').textContent = String(state.hullSizeLevel);
+  document.getElementById('v-radar').textContent = String(state.radarLevel);
+  document.getElementById('v-clubber').textContent = String(state.clubberLevel);
+  document.getElementById('v-pacifier').textContent = String(state.pacifierLevel);
+  const b = state.boss;
+  document.getElementById('v-dmg').textContent = formatFish(b ? b.dmgDealt : 0);
+  document.getElementById('victory').style.display = 'flex';
+
+  // halt loop; last rendered frame stays visible
+  looping = false;
+  if (rafHandle) cancelAnimationFrame(rafHandle);
+  if (intervalHandle) clearInterval(intervalHandle);
+}
+
+// ============================================================
+// Input — 4.7 WASD + arrows; arrows preventDefault (no scroll)
+// ============================================================
+function onKeyDown(e) {
+  keys[e.code] = true;
+  if (e.code === 'KeyC') {
+    CHEAT = !CHEAT;
+    refreshBuyPanel();
+    return;
+  }
+  if (e.code.indexOf('Arrow') === 0) e.preventDefault();
+}
+function onKeyUp(e) {
+  keys[e.code] = false;
+}
+window.addEventListener('keydown', onKeyDown);
+window.addEventListener('keyup', onKeyUp);
+window.addEventListener('blur', function () {
+  for (const k in keys) keys[k] = false;
+});
+
+// ============================================================
+// Loop scaffold — fixed timestep 60 Hz, dt clamp, rAF fallback
+// ============================================================
+const FIXED_DT = 1 / 60;
+const MAX_DT = 0.1;
+
+function update(dt) {
+  if (state.won) return; // halted: last frame kept visible
+  state.time += dt;
+  // passive production: trawler prod × catch mult × dt; counts toward totalCaught
+  const gained = state.fishPerSec() * dt;
+  if (Number.isFinite(gained) && gained >= 0) {
+    state.fish += gained;
+    state.totalCaught += gained;
+  }
+  spawnBossIfUnlocked();
+  updatePlayer(dt);
+  updateDock(dt);
+  updateFleet(dt);
+  updateBoss(dt);
+  updateSchools(dt);
+  updateLife(dt);
+  updateWake(dt);
+}
+
+// Net visual tuning (task 002): scale factor per netLevel — single source of
+// truth = CONST.net so render stays in sync with catch geometry.
+const NET_LEN_PER_LV = CONST.net.lenPerLevel;
+const NET_WID_PER_LV = CONST.net.widPerLevel;
+
+function render() {
+  // water shader phase drift — pattern shifts slowly, no per-pixel work
+  if (nodes.waterPattern) {
+    nodes.waterPattern.setAttribute('x', String((state.time * 16) % 160));
+    nodes.waterPattern.setAttribute('y', String((state.time * 11) % 160));
+  }
+  // Camera — 4.4 dynamic viewBox: center on player, lerp, clamp to world
+  // world coords stay absolute; node transforms untouched
+  const vw = CONST.camera.viewW, vh = CONST.camera.viewH;
+  const minX = vw / 2, maxX = CONST.world.w - vw / 2;
+  const minY = vh / 2, maxY = CONST.world.h - vh / 2;
+  const tx = Math.max(minX, Math.min(maxX, player.x));
+  const ty = Math.max(minY, Math.min(maxY, player.y));
+  const f = Math.min(1, FIXED_DT * CONST.camera.lerp);
+  camera.x += (tx - camera.x) * f;
+  camera.y += (ty - camera.y) * f;
+  nodes.svg.setAttribute('viewBox',
+    (camera.x - vw / 2) + ' ' + (camera.y - vh / 2) + ' ' + vw + ' ' + vh);
+
+  // trawler position + heading — attr-only, no node creation
+  const facingDeg = state.facing * 180 / Math.PI;
+  nodes.trawler.setAttribute('transform',
+    'translate(' + player.x.toFixed(1) + ',' + player.y.toFixed(1) +
+    ') rotate(' + facingDeg.toFixed(1) + ')');
+
+  // net cone — grows with netLevel; rotates with trawler group
+  nodes.net.setAttribute('transform',
+    'scale(' + (1 + NET_LEN_PER_LV * state.netLevel).toFixed(2) + ',' +
+    (1 + NET_WID_PER_LV * state.netLevel).toFixed(2) + ')');
+
+  // idle bob — tiny sine offset, stilled while moving (inside rotated group)
+  const bob = player.moving ? 0 : Math.sin(state.time * 3) * 1.2;
+  nodes.hull.setAttribute('transform', 'translate(0,' + bob.toFixed(2) + ')');
+  nodes.deck.setAttribute('transform', 'translate(0,' + bob.toFixed(2) + ')');
+
+  // wake — follows speed: subtle opacity + gentle stretch (stays off the net)
+  const spd = Math.hypot(player.vx, player.vy);
+  const ratio = Math.min(spd / CONST.player.speed, 1);
+  nodes.wake.setAttribute('opacity', (ratio * 0.5).toFixed(2));
+  nodes.wake.setAttribute('transform', 'scale(' + (1 + 0.35 * ratio).toFixed(2) + ',1)');
+
+  renderSchools();
+  renderFleet();
+  renderBoss();
+  renderMinimap();
+}
+
+let accumulator = 0;
+let lastTime = 0;
+let lastDt = FIXED_DT; // last frame dt for camera lerp (render has no dt)
+let looping = true;
+let rafHandle = 0;
+let intervalHandle = 0;
+
+function tick(now) {
+  let dt = (now - lastTime) / 1000;
+  lastTime = now;
+  if (!Number.isFinite(dt) || dt < 0) dt = 0;
+  if (dt > MAX_DT) dt = MAX_DT;
+
+  accumulator += dt;
+  while (accumulator >= FIXED_DT) {
+    update(FIXED_DT);
+    accumulator -= FIXED_DT;
+  }
+
+  lastDt = dt;
+
+  const vals = [state.fish, state.totalCaught, state.time, state.animosity(),
+                state.effA(), state.catchMult(), state.fishPerSec()];
+  for (const v of vals) {
+    if (!Number.isFinite(v)) {
+      console.error('NaN in state; resetting to last safe frame');
+      accumulator = 0;
+      break;
+    }
+  }
+
+  render();
+  updateHud();
+}
+
+function startLoop() {
+  lastTime = performance.now();
+  if (typeof requestAnimationFrame === 'function') {
+    function frame(t) {
+      if (!looping) return;                  // halts cleanly after victory
+      rafHandle = requestAnimationFrame(frame);
+      tick(t);
+    }
+    rafHandle = requestAnimationFrame(frame);
+  } else {
+    intervalHandle = setInterval(function () {
+      if (looping) tick(performance.now());
+    }, 16);
+  }
+}
+
+// ============================================================
+// Buy panel — one button per upgrade; refreshed on purchase
+// ============================================================
+const buyPanelEls = {};
+
+function initBuyPanel() {
+  const panel = document.getElementById('buy-panel');
+  for (const up of upgrades) {
+    const btn = document.createElement('button');
+    btn.className = 'upgrade';
+    btn.id = 'upg-' + up.id;
+
+    const head = document.createElement('span');
+    head.className = 'head';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = up.name;
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    head.appendChild(name);
+    head.appendChild(badge);
+
+    const desc = document.createElement('span');
+    desc.className = 'desc';
+    desc.textContent = up.desc;
+
+    const effect = document.createElement('span');
+    effect.className = 'effect';
+
+    const cost = document.createElement('span');
+    cost.className = 'cost';
+
+    btn.appendChild(head);
+    btn.appendChild(desc);
+    btn.appendChild(effect);
+    btn.appendChild(cost);
+
+    btn.addEventListener('click', function () {
+      buy(up.id); // success path refreshes panel + HUD
+    });
+
+    panel.appendChild(btn);
+    buyPanelEls[up.id] = { btn: btn, badge: badge, effect: effect, cost: cost };
+  }
+}
+
+function refreshBuyPanel() {
+  for (const up of upgrades) {
+    const el = buyPanelEls[up.id];
+    const lv = state[LEVEL_KEY[up.id]];
+    const cap = up.cap ? up.cap(state) : Infinity;
+    el.badge.textContent = (lv >= cap) ? 'MAX' : 'Lv ' + lv;
+    el.effect.textContent = up.effectText(state);
+    const cost = CHEAT ? 0 : up.cost(state);
+    el.cost.textContent = CHEAT ? 'FREE' : formatFish(Math.ceil(cost)) + ' fish';
+    el.btn.disabled = (!CHEAT && state.fish < cost) || lv >= cap;
+  }
+  updateHud();
+}
+
+// Mood lookup — highest CONST.mood entry with at <= effA (fallback first)
+function moodFor(effA) {
+  let m = CONST.mood[0];
+  for (let i = 0; i < CONST.mood.length; i++) {
+    if (effA >= CONST.mood[i].at) m = CONST.mood[i];
+  }
+  return m;
+}
+
+// 5 fixed fish icons inside animosity bar; state via CSS class (calm|wary|flee|red)
+function initMoodFish() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const wrap = document.getElementById('mood-fish');
+  const baseX = [8, 26, 44, 62, 80];    // % spread across bar
+  const edgePx = [64, 51, 38, 25, 12];  // px from right edge (flee cluster)
+  for (let i = 0; i < 5; i++) {
+    const s = document.createElementNS(ns, 'svg');
+    s.setAttribute('class', 'f-icon');
+    s.setAttribute('viewBox', '0 0 12 10');
+    s.style.setProperty('--x', baseX[i] + '%');
+    s.style.setProperty('--edge', edgePx[i] + 'px');
+    const body = document.createElementNS(ns, 'ellipse');
+    body.setAttribute('cx', '3'); body.setAttribute('cy', '5');
+    body.setAttribute('rx', '4'); body.setAttribute('ry', '2.6');
+    const tail = document.createElementNS(ns, 'path');
+    tail.setAttribute('d', 'M 7 5 L 11 2.5 L 11 7.5 Z');
+    s.appendChild(body);
+    s.appendChild(tail);
+    wrap.appendChild(s);
+  }
+}
+
+function setMoodFishState(fishState) {
+  document.getElementById('mood-fish').className = fishState;
+}
+
+function updateHud() {
+  document.getElementById('hud-fish').textContent = formatFish(state.fish);
+  const fps = state.fishPerSec() + manualFps();
+  document.getElementById('hud-fps').textContent =
+    (Number.isFinite(fps) ? fps : 0).toFixed(1);
+  document.getElementById('hud-mult').textContent = '× ' + state.catchMult().toFixed(2);
+  const headingDeg = ((90 - state.facing * 180 / Math.PI) % 360 + 360) % 360;
+  const compass = ['N','NE','E','SE','S','SW','W','NW']
+    [Math.round(headingDeg / 45) % 8];
+  document.getElementById('hud-heading').textContent =
+    compass + ' ' + headingDeg.toFixed(0) + '°';
+  document.getElementById('hud-speed').textContent =
+    Math.hypot(player.vx, player.vy).toFixed(0) + ' px/s';
+  document.getElementById('hud-total').textContent = formatFish(state.totalCaught);
+
+  // animosity deduction sub-label — §4.6b; value unchanged above
+  const loss = Math.round((1 - state.catchMult()) * 100);
+  const lossEl = document.getElementById('hud-animosity');
+  lossEl.textContent = loss > 0 ? '−' + loss + '% animosity' : 'no penalty';
+  lossEl.style.color = loss > 0 ? moodFor(state.effA()).color : '#3ec6ff';
+
+  // hull stat — value + red when full
+  const hullEl = document.getElementById('hud-hull');
+  hullEl.textContent = Math.round(state.hull) + ' / ' + Math.round(state.hullCap());
+  hullEl.style.color = (state.hull >= state.hullCap()) ? '#ff5555' : '';
+
+  const effA = state.effA();
+  const pct = Math.min(effA * 100, 100);
+  const safePct = Number.isFinite(pct) ? pct : 0;
+  const fill = document.getElementById('animosity-fill');
+  fill.style.width = safePct.toFixed(1) + '%';
+  const mood = moodFor(effA);
+  fill.style.background = mood.color;
+  document.getElementById('animosity-bar').style.borderColor = mood.color;
+  document.getElementById('animosity-pct').textContent =
+    'A: ' + Math.round(safePct) + '%';
+  const ml = document.getElementById('mood-label');
+  ml.textContent = mood.label;
+  ml.style.color = mood.color;
+  setMoodFishState(mood.fishState);
+
+  const b = state.boss;
+  const bw = document.getElementById('hud-boss-wrap');
+  const bv = document.getElementById('hud-boss');
+  if (b) {
+    bw.style.display = '';
+    bv.textContent = Math.ceil(Math.max(0, b.hp)) + ' / ' + b.maxHp;
+  } else {
+    bw.style.display = 'none';
+  }
+}
+
+// ============================================================
+// Headless simulation — §7: pure simTick + simulate + asserts.
+// Replicates update() math without SVG/DOM/keys. Deterministic.
+// ============================================================
+
+// Pure per-step core (mirrors update(dt) minus DOM/particles/keys):
+// passive production (005), manual catch approx, boss unlock (006),
+// boss overlap damage (006). Mutates st in place.
+// st — state-like object (Object.create(state))
+// dt — fixed step (CONST.sim.step)
+// manualGain — additive manual catch rate (fish/s) this step
+// spawned — {flag, count}: boss unlock exactly once (sim-local)
+function simTick(st, dt, manualGain, spawned) {
+  if (st.won) return;
+  st.time += dt;
+
+  // passive production tick (task 005)
+  const gained = st.fishPerSec() * dt;
+  if (Number.isFinite(gained) && gained >= 0) {
+    st.fish += gained;
+    st.totalCaught += gained;
+  }
+
+  // manual catch → hull → dock (§4.8): hull-gated, unloads to wallet
+  // passive income above bypasses hull (wallet direct); manual fills hull,
+  // full hull counts down dockTimer (trip cost), then unloads hull→fish.
+  const man = (Number.isFinite(manualGain) && manualGain > 0) ? manualGain : 0;
+  if (man > 0) {
+    if (st.hull < st.hullCap()) {
+      const room = st.hullCap() - st.hull;
+      const m = Math.min(man * dt, room); // §6 room guard: never exceed cap
+      st.hull += m;
+      st.totalCaught += m;
+    } else if (st.hull > 0) {
+      st.dockTimer = (st.dockTimer ?? 0) - dt;
+      if (st.dockTimer <= 0) {
+        st.fish += st.hull; // totalCaught already counted at catch time
+        st.hull = 0;
+        st.dockTimer = CONST.hull.tripS;
+        st.trips = (st.trips ?? 0) + 1;
+      }
+    }
+  }
+
+  // boss unlock — task 006 guards, once-only via sim-local flag
+  if (!spawned.flag && !st.boss &&
+      st.totalCaught >= CONST.boss.unlockTotal &&
+      st.effA() <= CONST.boss.unlockA) {
+    spawned.flag = true;
+    spawned.count++;
+    spawned.time = st.time;
+    st.boss = {
+      x: CONST.world.w / 2, y: CONST.world.h / 2, r: CONST.boss.radius,
+      hp: CONST.boss.hp, maxHp: CONST.boss.hp,
+      lastHit: -Infinity, dmgDealt: 0,
+    };
+  }
+
+  // boss damage — sim player parked at spawn (= boss position), always overlapping
+  const b = st.boss;
+  if (b && b.hp > 0 && st.time - b.lastHit >= CONST.boss.passCooldown) {
+    b.lastHit = st.time;
+    const dmg = CONST.boss.dmgBase + CONST.boss.dmgPerFps * st.fishPerSec();
+    b.hp -= dmg;
+    b.dmgDealt += dmg;
+    if (b.hp <= 0) st.won = true;
+  }
+}
+
+// Buy-whenever-affordable policy (task 004 math, state-agnostic)
+function buyAllAffordable(st) {
+  let bought = 0;
+  for (const up of upgrades) {
+    const cost = up.cost(st);
+    const ucap = up.cap ? up.cap(st) : Infinity;
+    if (st[LEVEL_KEY[up.id]] < ucap && st.fish >= cost) {
+      st.fish -= cost;
+      st[LEVEL_KEY[up.id]]++;
+      bought++;
+    }
+  }
+  return bought;
+}
+
+// Manual catch curve (task 007): base ramp (lo..hi) over
+// sim.manualRamp seconds after sim.manualStart delay, then linear
+// decay to sim.manualDecayTo over sim.manualDecaySpan after
+// sim.manualDecayStart (peak shape — models school depletion /
+// player attention drop; see output.md).
+// × speed factor × net reach factor × fleet width × school size (bait).
+function manualGainAt(st) {
+  const t = st.time;
+  let k = 0;
+  if (t > CONST.sim.manualStart) {
+    k = Math.min(1, (t - CONST.sim.manualStart) / CONST.sim.manualRamp);
+  }
+  if (t > CONST.sim.manualDecayStart) {
+    const d = Math.min(1, (t - CONST.sim.manualDecayStart) / CONST.sim.manualDecaySpan);
+    const kFloor = (CONST.sim.manualDecayTo - CONST.sim.manualLo) /
+      (CONST.sim.manualHi - CONST.sim.manualLo);
+    k = k * (1 - d) + kFloor * d;
+  }
+  const base = CONST.sim.manualLo + (CONST.sim.manualHi - CONST.sim.manualLo) * k;
+  return base
+    * (st.shipSpeed() / CONST.player.speed)
+    * (1 + CONST.net.lenPerLevel * st.netLevel)   // net length factor (§4.8)
+    * (1 + CONST.fleet.effFactor * st.fleetLevel)
+    * st.baitMult();
+}
+
+// Headless run; optional policyFn(st) → 'buy:<id>' | 'none'.
+// probeTimes: array of sim-seconds; res.probes[t] = totalCaught at first step ≥ t.
+// Default policy: buy-all-affordable. Prints timeline every 30 sim-s.
+function simulate(policyFn, probeTimes) {
+  const st = Object.create(state);
+  st.fish = 0; st.totalCaught = 0; st.trawlerLevel = 0;
+  st.clubberLevel = 0; st.pacifierLevel = 0;
+  st.netLevel = 0; st.speedLevel = 0; st.fleetLevel = 0; st.baitLevel = 0;
+  st.hull = 0; st.hullSizeLevel = 0; st.radarLevel = 0;
+  st.dockTimer = 0; st.trips = 0;
+  st.boss = null; st.won = false; st.time = 0;
+
+  const spawned = { flag: false, count: 0, time: null };
+  const policy = (typeof policyFn === 'function') ? policyFn : buyAllAffordable;
+  const dt = CONST.sim.step;
+  const cap = CONST.sim.cap;
+  const timeline = [];
+  const probes = {};
+  const pts = (Array.isArray(probeTimes) ? probeTimes : []).slice()
+    .sort(function (a, b) { return a - b; });
+  let pi = 0;
+  let lastLog = 0;
+  let invalid = false;
+  let minFish = Infinity;
+
+  while (!st.won && st.time < cap) {
+    simTick(st, dt, manualGainAt(st), spawned);
+    const act = policy(st);
+    if (typeof act === 'string' && act.indexOf('buy:') === 0) {
+      const id = act.slice(4);
+      const up = upgrades.find(function (u) { return u.id === id; });
+      if (up) {
+        const c = up.cost(st);
+        const ucap = up.cap ? up.cap(st) : Infinity;
+        if (st[LEVEL_KEY[id]] < ucap && st.fish >= c) { st.fish -= c; st[LEVEL_KEY[id]]++; }
+      }
+    }
+
+    while (pi < pts.length && st.time >= pts[pi]) {
+      probes[pts[pi]] = st.totalCaught;
+      pi++;
+    }
+
+    if (!Number.isFinite(st.fish) || !Number.isFinite(st.totalCaught) ||
+        !Number.isFinite(st.time) || !Number.isFinite(st.effA()) ||
+        !Number.isFinite(st.catchMult()) || !Number.isFinite(st.fishPerSec())) {
+      invalid = true;
+    }
+    if (st.fish < minFish) minFish = st.fish;
+
+    if (st.time - lastLog >= 30) {
+      lastLog = st.time;
+      timeline.push({
+        t: st.time, fish: st.fish, totalCaught: st.totalCaught,
+        effA: st.effA(), catchMult: st.catchMult(),
+        trawler: st.trawlerLevel, clubber: st.clubberLevel, pacifier: st.pacifierLevel,
+        net: st.netLevel, speed: st.speedLevel, fleet: st.fleetLevel, bait: st.baitLevel,
+        hull: st.hull, hullSize: st.hullSizeLevel, radar: st.radarLevel,
+        bossAlive: !!(st.boss && st.boss.hp > 0),
+      });
+    }
+  }
+
+  const pad = function (n, w) {
+    n = String(Math.round(n * 10) / 10);
+    while (n.length < w) n = ' ' + n;
+    return n;
+  };
+  console.log('--- simulate timeline (every 30s) ---');
+  console.log('  t(s)      fish  totalCaught     effA  catchMult  T C P N S F B boss   hull cap H R');
+  for (const e of timeline) {
+    console.log(pad(e.t, 6) + ' ' + pad(e.fish, 9) + ' ' + pad(e.totalCaught, 12) + ' ' +
+      pad(e.effA, 7) + ' ' + pad(e.catchMult, 9) + '   ' + e.trawler + ' ' + e.clubber + ' ' +
+      e.pacifier + ' ' + e.net + ' ' + e.speed + ' ' + e.fleet + ' ' + e.bait + '  ' +
+      (e.bossAlive ? 'alive' : '     ') + '  ' + pad(e.hull, 7) + ' ' +
+      pad(CONST.hull.baseCap + CONST.hullSize.capPerLevel * e.hullSize + CONST.fleet.capPerShip * e.fleet, 5) +
+      ' ' + e.hullSize + ' ' + e.radar);
+  }
+
+  const res = {
+    won: st.won,
+    winTime: st.won ? st.time : null,
+    totalCaught: st.totalCaught,
+    fish: st.fish,
+    trawlerLevel: st.trawlerLevel,
+    clubberLevel: st.clubberLevel,
+    pacifierLevel: st.pacifierLevel,
+    netLevel: st.netLevel,
+    speedLevel: st.speedLevel,
+    fleetLevel: st.fleetLevel,
+    baitLevel: st.baitLevel,
+    hull: st.hull, hullSizeLevel: st.hullSizeLevel, radarLevel: st.radarLevel,
+    dockTimer: st.dockTimer, trips: st.trips,
+    bossSpawns: spawned.count,
+    bossSpawnTime: spawned.time,
+    probes: probes,
+    invalid: invalid,
+    minFish: minFish,
+    timeline: timeline,
+    state: st,
+  };
+  console.log('RESULT won=' + res.won + ' winTime=' +
+    (res.won ? (res.winTime / 60).toFixed(2) + 'min (' + Math.round(res.winTime) + 's)' : 'NONE(cap)') +
+    ' totalCaught=' + Math.floor(res.totalCaught) + ' spawns=' + res.bossSpawns +
+    ' spawnT=' + (res.bossSpawnTime ? res.bossSpawnTime.toFixed(1) + 's' : '-') +
+    ' invalid=' + res.invalid + ' minFish=' + res.minFish);
+  return res;
+}
+
+// Invariant checks over a full default-policy sim; logs PASS/FAIL
+function asserts() {
+  const r = simulate(buyAllAffordable, [90, 240, 420]);
+  const st = r.state;
+  const checks = [];
+  const check = function (name, pass) { checks.push({ name: name, pass: !!pass }); };
+
+  check('catchMult in (0,1]', st.catchMult() > 0 && st.catchMult() <= 1);
+  check('effA >= 0', st.effA() >= 0);
+  check('fish >= 0 (never negative)', st.fish >= 0 && r.minFish >= 0);
+  check('totalCaught >= 0', st.totalCaught >= 0);
+  check('hull in [0, hullCap()]', st.hull >= 0 && st.hull <= st.hullCap() + 1e-9);
+  check('hullSizeLevel <= max', st.hullSizeLevel <= CONST.hullSize.max);
+  check('radarLevel <= max', st.radarLevel <= CONST.radar.max);
+  check('trips >= 1 (hull hit cap)', r.trips >= 1);
+  for (const up of upgrades) {
+    const c = up.cost(st);
+    check('cost > 0: ' + up.id, Number.isFinite(c) && c > 0);
+  }
+  check('manualGain finite', Number.isFinite(manualGainAt(st)));
+  const mg0 = Object.create(state);
+  mg0.time = 0; mg0.netLevel = 0; mg0.speedLevel = 0;
+  mg0.fleetLevel = 0; mg0.baitLevel = 0;
+  check('manualGain finite @lv0', Number.isFinite(manualGainAt(mg0)) && manualGainAt(mg0) > 0);
+  check('netLevel <= max', st.netLevel <= CONST.net.max);
+  check('speedLevel <= max', st.speedLevel <= CONST.speed.max);
+  check('baitLevel <= max', st.baitLevel <= CONST.bait.max);
+  check('fleetLevel <= maxShips', st.fleetLevel <= CONST.fleet.maxShips);
+  check('winTime in [480,780]s', r.won && r.winTime >= 480 && r.winTime <= 780);
+  check('200 fish @1.5m (±25%)', r.probes[90] >= 150 && r.probes[90] <= 250);
+  check('8k @4m (±25%)', r.probes[240] >= 6000 && r.probes[240] <= 10000);
+  check('40k @7m (±25%)', r.probes[420] >= 30000 && r.probes[420] <= 50000);
+  check('boss @8.5m (±25%)', r.bossSpawnTime >= 382.5 && r.bossSpawnTime <= 637.5);
+  check('boss spawns exactly once', r.bossSpawns === 1);
+  check('won implies boss hp <= 0', !st.won || (st.boss && st.boss.hp <= 0));
+  check('no NaN in sim', !r.invalid);
+
+  let passed = 0;
+  for (const c of checks) {
+    console.log((c.pass ? 'PASS' : 'FAIL') + ' - ' + c.name);
+    if (c.pass) passed++;
+  }
+  const all = passed === checks.length;
+  console.log('ASSERTS ' + passed + '/' + checks.length + (all ? ' ALL PASS' : ' FAILURES'));
+  return all;
+}
+
+window.simulate = simulate;
+window.asserts = asserts;
+window.CONST = CONST; // console tuning + headless calibration
+window.moodFor = moodFor; // console mood-stage verification
+
+initBuyPanel();
+refreshBuyPanel();
+setInterval(refreshBuyPanel, 500);
+
+initSvg();
+initMinimap();
+initFleet();
+initMoodFish();
+spawnSchools();
+startLoop();
+
+document.getElementById('v-play-again').addEventListener('click', function () {
+  location.reload();
+});
+</script>
+</body>
+</html>
